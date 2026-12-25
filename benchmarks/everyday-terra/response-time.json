@@ -1,0 +1,1733 @@
+{
+  "paired_comparisons": [
+    {
+      "revisions": [
+        "f38925c",
+        "1ef7d3c"
+      ],
+      "tasks": [
+        "dark-mode",
+        "game-2048",
+        "pages-letter",
+        "quicktime-scrub",
+        "rename-files",
+        "pdf-to-sheet",
+        "html-page"
+      ],
+      "score_s": [
+        123.485,
+        120.772
+      ],
+      "confirmed_s": [
+        124.73,
+        121.943
+      ],
+      "app_end_s": [
+        149.085,
+        153.191
+      ]
+    },
+    {
+      "revisions": [
+        "f38925c",
+        "8bfef89"
+      ],
+      "tasks": [
+        "dark-mode",
+        "game-2048",
+        "pages-letter",
+        "quicktime-scrub",
+        "rename-files",
+        "reminder",
+        "pdf-to-sheet",
+        "html-page"
+      ],
+      "score_s": [
+        153.485,
+        140.194
+      ],
+      "confirmed_s": [
+        155.355,
+        142.082
+      ],
+      "app_end_s": [
+        181.251,
+        173.041
+      ]
+    },
+    {
+      "revisions": [
+        "1ef7d3c",
+        "8bfef89"
+      ],
+      "tasks": [
+        "dark-mode",
+        "game-2048",
+        "pages-letter",
+        "quicktime-scrub",
+        "rename-files",
+        "pdf-to-sheet",
+        "html-page"
+      ],
+      "score_s": [
+        120.772,
+        110.193
+      ],
+      "confirmed_s": [
+        121.943,
+        111.276
+      ],
+      "app_end_s": [
+        153.191,
+        143.245
+      ]
+    }
+  ],
+  "simulated_replay": {
+    "f38925c": {
+      "threads": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "response": [
+        [
+          0,
+          1.501,
+          1.502
+        ],
+        [
+          0.5,
+          1.501,
+          2.002
+        ],
+        [
+          1.2,
+          1.501,
+          2.702
+        ],
+        [
+          1.6,
+          1.501,
+          3.102
+        ]
+      ]
+    },
+    "1ef7d3c": {
+      "threads": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "response": [
+        [
+          0,
+          1.501,
+          1.501
+        ],
+        [
+          0.5,
+          1.0,
+          1.501
+        ],
+        [
+          1.2,
+          0.3,
+          1.501
+        ],
+        [
+          1.6,
+          0.051,
+          1.652
+        ]
+      ]
+    }
+  },
+  "model": "gpt-6.1-terra",
+  "effort": "low",
+  "reference": "ac097681897aff54da0695a44b5472ba3669ab46",
+  "runs": [
+    {
+      "revision": "f38925c",
+      "client_sha256": "49287bf86da623e2d677842c9058537f9d1adfab673150adc69f663084956d0c",
+      "app_sha256": "a245ef7680c1c7a495baec4d621e1fbfcdb48f557cff8a092b3273b1c81cb6ce",
+      "summary": {
+        "n": 10,
+        "passed": 9,
+        "strict_passed": 8,
+        "app_done": 9,
+        "sum_score_s": 223.118,
+        "median_first_command_s": 6.4175,
+        "median_to_first_request_s": 0.1955,
+        "median_first_request_to_tool_s": 6.263,
+        "followups": 34,
+        "reused": 31,
+        "median_menu_ms": 15.25,
+        "median_reused_followup_s": 2.413,
+        "median_new_followup_s": 6.483,
+        "sum_app_end_s": 249.714
+      },
+      "trials": [
+        {
+          "task": "dark-mode",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 12.251,
+          "confirmed_s": 12.371,
+          "app_end_s": 16.499,
+          "first_command_s": 11.644,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.244,
+              "reused": false,
+              "first_tool_s": 11.391
+            },
+            {
+              "at_s": 14.242,
+              "reused": true,
+              "first_tool_s": 2.243
+            }
+          ],
+          "menu_roundtrips_ms": [
+            97.5,
+            1.4
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 9,
+          "input_updates": 1,
+          "ack_count": 2,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "game-2048",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 7.501,
+          "confirmed_s": 7.508,
+          "app_end_s": 11.22,
+          "first_command_s": 7.263,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.038,
+              "reused": false,
+              "first_tool_s": 7.224
+            },
+            {
+              "at_s": 8.777,
+              "reused": true,
+              "first_tool_s": 2.439
+            }
+          ],
+          "menu_roundtrips_ms": [
+            20.5,
+            15.5
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 3,
+          "input_updates": 0,
+          "ack_count": 22,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "pages-letter",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 6.071,
+          "confirmed_s": 6.4,
+          "app_end_s": 10.403,
+          "first_command_s": 6.238,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.157,
+              "reused": false,
+              "first_tool_s": 6.072
+            },
+            {
+              "at_s": 7.621,
+              "reused": true,
+              "first_tool_s": 2.773
+            }
+          ],
+          "menu_roundtrips_ms": [
+            135.0,
+            1.4
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 2,
+          "input_updates": 0,
+          "ack_count": 3,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "keynote-chart",
+          "readback_pass": true,
+          "strict_pass": false,
+          "app_result": "asked",
+          "score_s": 21.788,
+          "confirmed_s": 26.77,
+          "app_end_s": 30.831,
+          "first_command_s": 5.835,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.245,
+              "reused": false,
+              "first_tool_s": 5.588
+            },
+            {
+              "at_s": 8.515,
+              "reused": true,
+              "first_tool_s": 1.744
+            },
+            {
+              "at_s": 13.035,
+              "reused": true,
+              "first_tool_s": 2.377
+            },
+            {
+              "at_s": 18.9,
+              "reused": true,
+              "first_tool_s": 2.625
+            },
+            {
+              "at_s": 23.014,
+              "reused": true,
+              "first_tool_s": 2.259
+            },
+            {
+              "at_s": 26.575,
+              "reused": true,
+              "first_tool_s": 2.69
+            }
+          ],
+          "menu_roundtrips_ms": [
+            214.2,
+            1.9,
+            1.9,
+            1.9,
+            2.3,
+            1.4
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 9,
+          "input_updates": 0,
+          "ack_count": 7,
+          "negative_ack_codes": [],
+          "input_points": 4,
+          "output_points": 8,
+          "data_equal": false
+        },
+        {
+          "task": "quicktime-scrub",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 21.751,
+          "confirmed_s": 21.92,
+          "app_end_s": 25.491,
+          "first_command_s": 9.248,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 2.647,
+              "reused": false,
+              "first_tool_s": 6.599
+            },
+            {
+              "at_s": 23.307,
+              "reused": true,
+              "first_tool_s": 2.168
+            }
+          ],
+          "menu_roundtrips_ms": [
+            31.7,
+            3.6
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 6,
+          "input_updates": 0,
+          "ack_count": 2,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "rename-files",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 26.0,
+          "confirmed_s": 26.051,
+          "app_end_s": 29.668,
+          "first_command_s": 5.64,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.06,
+              "reused": false,
+              "first_tool_s": 5.578
+            },
+            {
+              "at_s": 6.902,
+              "reused": true,
+              "first_tool_s": 2.29
+            },
+            {
+              "at_s": 10.539,
+              "reused": true,
+              "first_tool_s": 2.845
+            },
+            {
+              "at_s": 17.029,
+              "reused": true,
+              "first_tool_s": 2.501
+            },
+            {
+              "at_s": 22.755,
+              "reused": true,
+              "first_tool_s": 2.866
+            },
+            {
+              "at_s": 27.319,
+              "reused": true,
+              "first_tool_s": 2.343
+            }
+          ],
+          "menu_roundtrips_ms": [
+            24.3,
+            2.5,
+            2.9,
+            2.3,
+            3.4,
+            1.3
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 26,
+          "input_updates": 0,
+          "ack_count": 21,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "reminder",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 30.0,
+          "confirmed_s": 30.625,
+          "app_end_s": 32.166,
+          "first_command_s": 6.531,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.05,
+              "reused": false,
+              "first_tool_s": 6.479
+            },
+            {
+              "at_s": 7.956,
+              "reused": true,
+              "first_tool_s": 2.03
+            },
+            {
+              "at_s": 11.48,
+              "reused": true,
+              "first_tool_s": 1.995
+            },
+            {
+              "at_s": 14.946,
+              "reused": true,
+              "first_tool_s": 2.172
+            },
+            {
+              "at_s": 18.401,
+              "reused": true,
+              "first_tool_s": 2.393
+            },
+            {
+              "at_s": 22.488,
+              "reused": true,
+              "first_tool_s": 2.493
+            },
+            {
+              "at_s": 26.442,
+              "reused": true,
+              "first_tool_s": 1.969
+            },
+            {
+              "at_s": 29.866,
+              "reused": true,
+              "first_tool_s": 2.297
+            }
+          ],
+          "menu_roundtrips_ms": [
+            28.8,
+            21.1,
+            95.9,
+            19.4,
+            15.0,
+            20.2,
+            16.4,
+            16.6
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 9,
+          "input_updates": 0,
+          "ack_count": 10,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "pdf-to-sheet",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 7.979,
+          "confirmed_s": 8.307,
+          "app_end_s": 10.391,
+          "first_command_s": 6.53,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.234,
+              "reused": false,
+              "first_tool_s": 6.294
+            },
+            {
+              "at_s": 8.217,
+              "reused": true,
+              "first_tool_s": 2.171
+            }
+          ],
+          "menu_roundtrips_ms": [
+            176.4,
+            2.1
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 2,
+          "input_updates": 0,
+          "ack_count": 3,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "shortcuts-build",
+          "readback_pass": false,
+          "strict_pass": false,
+          "app_result": "done",
+          "score_s": 47.845,
+          "confirmed_s": null,
+          "app_end_s": 37.632,
+          "first_command_s": 6.305,
+          "threads": 3,
+          "turns": [
+            {
+              "at_s": 0.071,
+              "reused": false,
+              "first_tool_s": 6.232
+            },
+            {
+              "at_s": 7.285,
+              "reused": false,
+              "first_tool_s": 7.465
+            },
+            {
+              "at_s": 16.821,
+              "reused": false,
+              "first_tool_s": 6.177
+            },
+            {
+              "at_s": 24.617,
+              "reused": true,
+              "first_tool_s": 2.86
+            },
+            {
+              "at_s": 29.71,
+              "reused": true,
+              "first_tool_s": 3.405
+            },
+            {
+              "at_s": 34.908,
+              "reused": true,
+              "first_tool_s": 2.68
+            }
+          ],
+          "menu_roundtrips_ms": [
+            19.7,
+            195.8,
+            85.8,
+            12.6,
+            15.8,
+            14.8
+          ],
+          "negative_acks": 2,
+          "scope_refusals": 0,
+          "cleanup": "verified_separately",
+          "images_sent": 8,
+          "input_updates": 1,
+          "ack_count": 11,
+          "negative_ack_codes": [
+            "ax_press_unconfirmed",
+            "stale_target"
+          ],
+          "unique_test_name": true,
+          "later_verified": true
+        },
+        {
+          "task": "html-page",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 41.932,
+          "confirmed_s": 42.173,
+          "app_end_s": 45.413,
+          "first_command_s": 5.986,
+          "threads": 2,
+          "turns": [
+            {
+              "at_s": 0.443,
+              "reused": false,
+              "first_tool_s": 5.542
+            },
+            {
+              "at_s": 7.368,
+              "reused": true,
+              "first_tool_s": 4.57
+            },
+            {
+              "at_s": 12.572,
+              "reused": false,
+              "first_tool_s": 6.483
+            },
+            {
+              "at_s": 20.315,
+              "reused": true,
+              "first_tool_s": 2.484
+            },
+            {
+              "at_s": 24.364,
+              "reused": true,
+              "first_tool_s": 4.226
+            },
+            {
+              "at_s": 33.184,
+              "reused": true,
+              "first_tool_s": 2.221
+            },
+            {
+              "at_s": 37.32,
+              "reused": true,
+              "first_tool_s": 4.016
+            },
+            {
+              "at_s": 42.996,
+              "reused": true,
+              "first_tool_s": 2.413
+            }
+          ],
+          "menu_roundtrips_ms": [
+            168.1,
+            18.4,
+            1.6,
+            1.0,
+            1.2,
+            2.0,
+            20.1,
+            2.5
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 10,
+          "input_updates": 0,
+          "ack_count": 8,
+          "negative_ack_codes": [],
+          "save_sheet_frames": 36,
+          "safari_web_frames": 3,
+          "safari_followup_with_image": true
+        }
+      ],
+      "paired": {
+        "n": 7,
+        "tasks": [
+          "dark-mode",
+          "game-2048",
+          "pages-letter",
+          "quicktime-scrub",
+          "rename-files",
+          "pdf-to-sheet",
+          "html-page"
+        ],
+        "score_s": 123.485,
+        "confirmed_s": 124.73,
+        "app_end_s": 149.085
+      }
+    },
+    {
+      "revision": "1ef7d3c",
+      "client_sha256": "a2b6897da855c2de6e238cba0422cf34b1c106e9f5170e07e49b469757ca4867",
+      "app_sha256": "84914b31cf8bb2483a9d74096bd941758dbcbd3df4a44291f3d8ee35c3c93ffc",
+      "summary": {
+        "n": 10,
+        "passed": 8,
+        "strict_passed": 7,
+        "app_done": 8,
+        "sum_score_s": 213.58,
+        "median_first_command_s": 6.2295,
+        "median_to_first_request_s": 0.125,
+        "median_first_request_to_tool_s": 6.0675,
+        "followups": 30,
+        "reused": 26,
+        "median_menu_ms": 15.0,
+        "median_reused_followup_s": 2.4895,
+        "median_new_followup_s": 6.438,
+        "sum_app_end_s": 235.222,
+        "approx_wall_s": 369.6
+      },
+      "trials": [
+        {
+          "task": "dark-mode",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 10.251,
+          "confirmed_s": 10.267,
+          "app_end_s": 15.666,
+          "first_command_s": 9.46,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.183,
+              "reused": false,
+              "first_tool_s": 9.275
+            },
+            {
+              "at_s": 11.344,
+              "reused": true,
+              "first_tool_s": 4.298
+            }
+          ],
+          "menu_roundtrips_ms": [
+            39.0,
+            2.3
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 13,
+          "input_updates": 2,
+          "ack_count": 2,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "game-2048",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 6.501,
+          "confirmed_s": 6.503,
+          "app_end_s": 9.995,
+          "first_command_s": 6.114,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.036,
+              "reused": false,
+              "first_tool_s": 6.076
+            },
+            {
+              "at_s": 7.623,
+              "reused": true,
+              "first_tool_s": 2.365
+            }
+          ],
+          "menu_roundtrips_ms": [
+            21.1,
+            14.4
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 5,
+          "input_updates": 0,
+          "ack_count": 22,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "pages-letter",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 6.184,
+          "confirmed_s": 6.487,
+          "app_end_s": 11.383,
+          "first_command_s": 6.3,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.239,
+              "reused": false,
+              "first_tool_s": 6.059
+            },
+            {
+              "at_s": 8.231,
+              "reused": true,
+              "first_tool_s": 3.142
+            }
+          ],
+          "menu_roundtrips_ms": [
+            203.7,
+            3.4
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 2,
+          "input_updates": 0,
+          "ack_count": 3,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "keynote-chart",
+          "readback_pass": true,
+          "strict_pass": false,
+          "app_result": "asked",
+          "score_s": 14.559,
+          "confirmed_s": 20.304,
+          "app_end_s": 24.409,
+          "first_command_s": 6.159,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.27,
+              "reused": false,
+              "first_tool_s": 5.887
+            },
+            {
+              "at_s": 7.737,
+              "reused": true,
+              "first_tool_s": 2.319
+            },
+            {
+              "at_s": 11.436,
+              "reused": true,
+              "first_tool_s": 3.107
+            },
+            {
+              "at_s": 16.411,
+              "reused": true,
+              "first_tool_s": 2.379
+            },
+            {
+              "at_s": 20.238,
+              "reused": true,
+              "first_tool_s": 2.625
+            }
+          ],
+          "menu_roundtrips_ms": [
+            236.9,
+            2.2,
+            2.3,
+            2.8,
+            1.4
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 7,
+          "input_updates": 0,
+          "ack_count": 6,
+          "negative_ack_codes": [],
+          "input_points": 4,
+          "output_points": 8,
+          "data_equal": false
+        },
+        {
+          "task": "quicktime-scrub",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 18.501,
+          "confirmed_s": 18.664,
+          "app_end_s": 22.494,
+          "first_command_s": 6.057,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.067,
+              "reused": false,
+              "first_tool_s": 5.988
+            },
+            {
+              "at_s": 20.138,
+              "reused": true,
+              "first_tool_s": 2.346
+            }
+          ],
+          "menu_roundtrips_ms": [
+            33.4,
+            4.9
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 6,
+          "input_updates": 0,
+          "ack_count": 2,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "rename-files",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 30.501,
+          "confirmed_s": 30.549,
+          "app_end_s": 36.841,
+          "first_command_s": 9.361,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.054,
+              "reused": false,
+              "first_tool_s": 9.305
+            },
+            {
+              "at_s": 11.105,
+              "reused": true,
+              "first_tool_s": 3.179
+            },
+            {
+              "at_s": 15.986,
+              "reused": true,
+              "first_tool_s": 2.939
+            },
+            {
+              "at_s": 21.297,
+              "reused": true,
+              "first_tool_s": 3.461
+            },
+            {
+              "at_s": 27.299,
+              "reused": true,
+              "first_tool_s": 2.794
+            },
+            {
+              "at_s": 33.023,
+              "reused": true,
+              "first_tool_s": 3.81
+            }
+          ],
+          "menu_roundtrips_ms": [
+            27.3,
+            1.6,
+            1.5,
+            3.0,
+            2.5,
+            3.0
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 26,
+          "input_updates": 0,
+          "ack_count": 21,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "reminder",
+          "readback_pass": false,
+          "strict_pass": false,
+          "app_result": "max_turns",
+          "score_s": 45.001,
+          "confirmed_s": null,
+          "app_end_s": 34.397,
+          "first_command_s": 12.187,
+          "threads": 2,
+          "turns": [
+            {
+              "at_s": 0.044,
+              "reused": false,
+              "first_tool_s": 8.619
+            },
+            {
+              "at_s": 9.748,
+              "reused": true,
+              "first_tool_s": 2.436
+            },
+            {
+              "at_s": 13.478,
+              "reused": true,
+              "first_tool_s": 1.841
+            },
+            {
+              "at_s": 17.691,
+              "reused": true,
+              "first_tool_s": 2.372
+            },
+            {
+              "at_s": 21.239,
+              "reused": false,
+              "first_tool_s": 8.321
+            },
+            {
+              "at_s": 31.115,
+              "reused": true,
+              "first_tool_s": 1.735
+            }
+          ],
+          "menu_roundtrips_ms": [
+            21.4,
+            2.1,
+            25.0,
+            21.7,
+            250.9,
+            20.7
+          ],
+          "negative_acks": 1,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 11,
+          "input_updates": 3,
+          "ack_count": 6,
+          "negative_ack_codes": [
+            "ax_press_unconfirmed"
+          ]
+        },
+        {
+          "task": "pdf-to-sheet",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 8.214,
+          "confirmed_s": 8.594,
+          "app_end_s": 13.067,
+          "first_command_s": 6.855,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.184,
+              "reused": false,
+              "first_tool_s": 6.67
+            },
+            {
+              "at_s": 9.229,
+              "reused": true,
+              "first_tool_s": 3.835
+            }
+          ],
+          "menu_roundtrips_ms": [
+            119.1,
+            2.8
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 2,
+          "input_updates": 0,
+          "ack_count": 3,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "shortcuts-build",
+          "readback_pass": false,
+          "strict_pass": false,
+          "app_result": "done",
+          "score_s": 33.248,
+          "confirmed_s": null,
+          "app_end_s": 23.225,
+          "first_command_s": 5.439,
+          "threads": 2,
+          "turns": [
+            {
+              "at_s": 0.046,
+              "reused": false,
+              "first_tool_s": 5.387
+            },
+            {
+              "at_s": 6.352,
+              "reused": false,
+              "first_tool_s": 6.508
+            },
+            {
+              "at_s": 14.571,
+              "reused": true,
+              "first_tool_s": 1.662
+            },
+            {
+              "at_s": 17.953,
+              "reused": true,
+              "first_tool_s": 2.078
+            },
+            {
+              "at_s": 21.373,
+              "reused": true,
+              "first_tool_s": 1.831
+            }
+          ],
+          "menu_roundtrips_ms": [
+            19.4,
+            131.4,
+            35.4,
+            15.6,
+            13.0
+          ],
+          "negative_acks": 1,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 8,
+          "input_updates": 1,
+          "ack_count": 10,
+          "negative_ack_codes": [
+            "ax_press_unconfirmed"
+          ],
+          "unique_test_name": true
+        },
+        {
+          "task": "html-page",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 40.62,
+          "confirmed_s": 40.879,
+          "app_end_s": 43.745,
+          "first_command_s": 5.123,
+          "threads": 3,
+          "turns": [
+            {
+              "at_s": 0.482,
+              "reused": false,
+              "first_tool_s": 4.64
+            },
+            {
+              "at_s": 6.488,
+              "reused": true,
+              "first_tool_s": 3.832
+            },
+            {
+              "at_s": 12.419,
+              "reused": false,
+              "first_tool_s": 5.299
+            },
+            {
+              "at_s": 19.161,
+              "reused": false,
+              "first_tool_s": 6.368
+            },
+            {
+              "at_s": 27.066,
+              "reused": true,
+              "first_tool_s": 2.288
+            },
+            {
+              "at_s": 31.634,
+              "reused": true,
+              "first_tool_s": 2.543
+            },
+            {
+              "at_s": 35.505,
+              "reused": true,
+              "first_tool_s": 4.493
+            },
+            {
+              "at_s": 41.724,
+              "reused": true,
+              "first_tool_s": 2.018
+            }
+          ],
+          "menu_roundtrips_ms": [
+            187.7,
+            21.4,
+            2.8,
+            62.6,
+            0.9,
+            1.3,
+            19.3,
+            2.2
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 13,
+          "input_updates": 1,
+          "ack_count": 8,
+          "negative_ack_codes": [],
+          "save_sheet_frames": 31,
+          "safari_web_frames": 3,
+          "safari_followup_with_image": true
+        }
+      ],
+      "paired": {
+        "n": 7,
+        "tasks": [
+          "dark-mode",
+          "game-2048",
+          "pages-letter",
+          "quicktime-scrub",
+          "rename-files",
+          "pdf-to-sheet",
+          "html-page"
+        ],
+        "score_s": 120.772,
+        "confirmed_s": 121.943,
+        "app_end_s": 153.191
+      }
+    },
+    {
+      "revision": "8bfef89",
+      "client_sha256": "066d314aa378ae6f6689dba1ac0e37cca9e3f848d9e288add83d5e50b55a4d62",
+      "app_sha256": "52a15fa5e2a59ffdf0a559b86c83e067c4f56a3966e42ddb31d364805052cb23",
+      "summary": {
+        "n": 10,
+        "passed": 9,
+        "strict_passed": 8,
+        "app_done": 9,
+        "sum_score_s": 193.047,
+        "median_first_command_s": 6.422,
+        "median_to_first_request_s": 0.0955,
+        "median_first_request_to_tool_s": 6.314,
+        "followups": 33,
+        "reused": 30,
+        "median_menu_ms": 14.9,
+        "median_reused_followup_s": 2.155,
+        "median_new_followup_s": 6.814,
+        "sum_app_end_s": 224.207,
+        "approx_wall_s": 341.0
+      },
+      "trials": [
+        {
+          "task": "dark-mode",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 10.139,
+          "confirmed_s": 10.167,
+          "app_end_s": 15.796,
+          "first_command_s": 9.37,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.132,
+              "reused": false,
+              "first_tool_s": 9.236
+            },
+            {
+              "at_s": 11.048,
+              "reused": true,
+              "first_tool_s": 4.734
+            }
+          ],
+          "menu_roundtrips_ms": [
+            46.1,
+            3.5
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 12,
+          "input_updates": 2,
+          "ack_count": 2,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "game-2048",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 8.251,
+          "confirmed_s": 8.253,
+          "app_end_s": 11.642,
+          "first_command_s": 7.805,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.037,
+              "reused": false,
+              "first_tool_s": 7.766
+            },
+            {
+              "at_s": 9.218,
+              "reused": true,
+              "first_tool_s": 2.415
+            }
+          ],
+          "menu_roundtrips_ms": [
+            20.1,
+            15.0
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 3,
+          "input_updates": 0,
+          "ack_count": 22,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "pages-letter",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 6.33,
+          "confirmed_s": 6.595,
+          "app_end_s": 12.108,
+          "first_command_s": 6.355,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.16,
+              "reused": false,
+              "first_tool_s": 6.193
+            },
+            {
+              "at_s": 8.191,
+              "reused": true,
+              "first_tool_s": 3.906
+            }
+          ],
+          "menu_roundtrips_ms": [
+            130.5,
+            3.4
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 2,
+          "input_updates": 0,
+          "ack_count": 3,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "keynote-chart",
+          "readback_pass": true,
+          "strict_pass": false,
+          "app_result": "asked",
+          "score_s": 17.844,
+          "confirmed_s": 21.673,
+          "app_end_s": 25.984,
+          "first_command_s": 6.434,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.153,
+              "reused": false,
+              "first_tool_s": 6.279
+            },
+            {
+              "at_s": 7.984,
+              "reused": true,
+              "first_tool_s": 1.934
+            },
+            {
+              "at_s": 11.441,
+              "reused": true,
+              "first_tool_s": 1.932
+            },
+            {
+              "at_s": 14.608,
+              "reused": true,
+              "first_tool_s": 2.144
+            },
+            {
+              "at_s": 18.015,
+              "reused": true,
+              "first_tool_s": 2.135
+            },
+            {
+              "at_s": 21.781,
+              "reused": true,
+              "first_tool_s": 2.784
+            }
+          ],
+          "menu_roundtrips_ms": [
+            111.6,
+            2.1,
+            2.0,
+            1.5,
+            1.5,
+            1.5
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 8,
+          "input_updates": 0,
+          "ack_count": 7,
+          "negative_ack_codes": [],
+          "input_points": 4,
+          "output_points": 8,
+          "data_equal": false
+        },
+        {
+          "task": "quicktime-scrub",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 18.75,
+          "confirmed_s": 18.919,
+          "app_end_s": 22.453,
+          "first_command_s": 6.41,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.059,
+              "reused": false,
+              "first_tool_s": 6.349
+            },
+            {
+              "at_s": 20.365,
+              "reused": true,
+              "first_tool_s": 2.077
+            }
+          ],
+          "menu_roundtrips_ms": [
+            32.8,
+            4.9
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 6,
+          "input_updates": 0,
+          "ack_count": 2,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "rename-files",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 22.251,
+          "confirmed_s": 22.298,
+          "app_end_s": 26.11,
+          "first_command_s": 6.328,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.051,
+              "reused": false,
+              "first_tool_s": 6.275
+            },
+            {
+              "at_s": 7.847,
+              "reused": true,
+              "first_tool_s": 2.514
+            },
+            {
+              "at_s": 11.714,
+              "reused": true,
+              "first_tool_s": 2.394
+            },
+            {
+              "at_s": 15.795,
+              "reused": true,
+              "first_tool_s": 2.166
+            },
+            {
+              "at_s": 19.551,
+              "reused": true,
+              "first_tool_s": 2.379
+            },
+            {
+              "at_s": 23.77,
+              "reused": true,
+              "first_tool_s": 2.334
+            }
+          ],
+          "menu_roundtrips_ms": [
+            24.4,
+            2.6,
+            2.1,
+            2.3,
+            1.6,
+            1.6
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 26,
+          "input_updates": 0,
+          "ack_count": 21,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "reminder",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 30.001,
+          "confirmed_s": 30.806,
+          "app_end_s": 29.796,
+          "first_command_s": 6.541,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.044,
+              "reused": false,
+              "first_tool_s": 6.494
+            },
+            {
+              "at_s": 7.924,
+              "reused": true,
+              "first_tool_s": 2.089
+            },
+            {
+              "at_s": 11.747,
+              "reused": true,
+              "first_tool_s": 1.668
+            },
+            {
+              "at_s": 14.802,
+              "reused": true,
+              "first_tool_s": 1.692
+            },
+            {
+              "at_s": 17.948,
+              "reused": true,
+              "first_tool_s": 1.972
+            },
+            {
+              "at_s": 21.361,
+              "reused": true,
+              "first_tool_s": 2.127
+            },
+            {
+              "at_s": 24.767,
+              "reused": true,
+              "first_tool_s": 1.729
+            },
+            {
+              "at_s": 28.006,
+              "reused": true,
+              "first_tool_s": 1.787
+            }
+          ],
+          "menu_roundtrips_ms": [
+            21.6,
+            18.3,
+            17.5,
+            17.8,
+            19.3,
+            19.1,
+            16.9,
+            18.5
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 9,
+          "input_updates": 0,
+          "ack_count": 10,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "pdf-to-sheet",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 8.483,
+          "confirmed_s": 8.802,
+          "app_end_s": 12.046,
+          "first_command_s": 6.984,
+          "threads": 1,
+          "turns": [
+            {
+              "at_s": 0.287,
+              "reused": false,
+              "first_tool_s": 6.687
+            },
+            {
+              "at_s": 9.094,
+              "reused": true,
+              "first_tool_s": 2.949
+            }
+          ],
+          "menu_roundtrips_ms": [
+            253.0,
+            62.2
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 2,
+          "input_updates": 0,
+          "ack_count": 3,
+          "negative_ack_codes": []
+        },
+        {
+          "task": "shortcuts-build",
+          "readback_pass": false,
+          "strict_pass": false,
+          "app_result": "done",
+          "score_s": 35.009,
+          "confirmed_s": null,
+          "app_end_s": 25.182,
+          "first_command_s": 5.736,
+          "threads": 2,
+          "turns": [
+            {
+              "at_s": 0.038,
+              "reused": false,
+              "first_tool_s": 5.696
+            },
+            {
+              "at_s": 6.65,
+              "reused": false,
+              "first_tool_s": 6.814
+            },
+            {
+              "at_s": 15.109,
+              "reused": true,
+              "first_tool_s": 2.545
+            },
+            {
+              "at_s": 19.321,
+              "reused": true,
+              "first_tool_s": 2.508
+            },
+            {
+              "at_s": 23.282,
+              "reused": true,
+              "first_tool_s": 1.894
+            }
+          ],
+          "menu_roundtrips_ms": [
+            14.6,
+            57.2,
+            48.3,
+            11.1,
+            10.3
+          ],
+          "negative_acks": 1,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 8,
+          "input_updates": 1,
+          "ack_count": 10,
+          "negative_ack_codes": [
+            "ax_press_unconfirmed"
+          ],
+          "unique_test_name": true
+        },
+        {
+          "task": "html-page",
+          "readback_pass": true,
+          "strict_pass": true,
+          "app_result": "done",
+          "score_s": 35.989,
+          "confirmed_s": 36.242,
+          "app_end_s": 43.09,
+          "first_command_s": 6.099,
+          "threads": 3,
+          "turns": [
+            {
+              "at_s": 0.409,
+              "reused": false,
+              "first_tool_s": 5.689
+            },
+            {
+              "at_s": 7.351,
+              "reused": true,
+              "first_tool_s": 3.731
+            },
+            {
+              "at_s": 12.963,
+              "reused": true,
+              "first_tool_s": 2.49
+            },
+            {
+              "at_s": 16.79,
+              "reused": false,
+              "first_tool_s": 7.24
+            },
+            {
+              "at_s": 25.772,
+              "reused": true,
+              "first_tool_s": 2.251
+            },
+            {
+              "at_s": 30.147,
+              "reused": true,
+              "first_tool_s": 1.715
+            },
+            {
+              "at_s": 33.478,
+              "reused": true,
+              "first_tool_s": 1.977
+            },
+            {
+              "at_s": 37.544,
+              "reused": false,
+              "first_tool_s": 5.543
+            }
+          ],
+          "menu_roundtrips_ms": [
+            180.0,
+            14.9,
+            3.1,
+            1.1,
+            1.2,
+            1.6,
+            23.2,
+            2.6
+          ],
+          "negative_acks": 0,
+          "scope_refusals": 0,
+          "cleanup": "automatic",
+          "images_sent": 12,
+          "input_updates": 0,
+          "ack_count": 8,
+          "negative_ack_codes": [],
+          "save_sheet_frames": 17,
+          "safari_web_frames": 6,
+          "safari_followup_with_image": true
+        }
+      ],
+      "paired": {
+        "n": 7,
+        "tasks": [
+          "dark-mode",
+          "game-2048",
+          "pages-letter",
+          "quicktime-scrub",
+          "rename-files",
+          "pdf-to-sheet",
+          "html-page"
+        ],
+        "score_s": 110.193,
+        "confirmed_s": 111.276,
+        "app_end_s": 143.245
+      }
+    }
+  ],
+  "timing_unit": "seconds unless otherwise marked",
+  "separate_retests": [
+    {
+      "revision": "1ef7d3c",
+      "task": "reminder",
+      "score_s": 30.001,
+      "app_result": "done",
+      "readback_pass": true,
+      "cleanup": "automatic"
+    }
+  ]
+}
