@@ -256,11 +256,16 @@ class WireSink(Executor):
         # Set when a scripted planner drives this sink: its lines never leave dry-run.
         self.scripted = scripted
         self.clipboard_said = False
+        self._mutation_id = None
         self.navigation: TabAction | BrowserRun | None = None
         # The brain's stop check (SessionBrain sets it): asked again after the
         # last await before a line is posted.
         self.stopping = lambda: False
         self.releasing = lambda: False
+
+    @property
+    def waiting_for_input_ack(self) -> bool:
+        return self._mutation_id is not None and self.s.awaiting_receipt == self._mutation_id == self.s.cmd_id
 
     @contextmanager
     def bind_navigation(self, operation: TabAction | BrowserRun | None):
@@ -353,7 +358,11 @@ class WireSink(Executor):
             operation.cmd_id = s.cmd_id
             operation.sent_seq = s.ring.seq
         s.sent_cmd_id = s.cmd_id
-        reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
+        self._mutation_id = s.cmd_id if cmd.verb in MUTATING else None
+        try:
+            reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
+        finally:
+            self._mutation_id = None
         if reply is None:
             # Sent, and the app never answered: it may have run. The planner is
             # told that, not "it failed", so it checks the screen instead of

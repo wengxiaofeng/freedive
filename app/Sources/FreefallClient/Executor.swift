@@ -90,6 +90,29 @@ public final class Executor {
     public private(set) var postedCount = 0
     /// A security hint only. Previously focused fields are never fallback destinations.
     var lastFocused: AXNode?
+    /// Single-use proof for click/focus followed by typing or selecting all.
+    /// A keyboard navigation command intentionally consumes this proof.
+    struct TextDestination {
+        let process: ProcessIdentity
+        let current: () -> Bool
+        let restore: (_ allowed: () -> Bool) -> Bool
+    }
+    var pendingText: TextDestination?
+
+    private func rememberTextDestination(_ node: AXNode, pid: pid_t) {
+        lastFocused = node
+        guard mode == .background, node.isText, let process = lastProcess, process.pid == pid else { return }
+        let window = node.node(kAXWindowAttribute)?.element
+        pendingText = TextDestination(process: process, current: {
+            Self.hasFocus(node, pid: pid)
+        }, restore: { allowed in
+            guard let window else { return false }
+            return InputFocusRecovery.restore(process: process, window: window, control: node.element, allowed: allowed) {
+                guard let owner = node.node(kAXWindowAttribute), node.isText else { return false }
+                return CFEqual(owner.element, window)
+            }
+        })
+    }
     private var finderRename: FinderRename?
     /// Only the next command can use a verified background Cmd+A.
     private(set) var selectedAll: SelectedAll?
@@ -253,8 +276,8 @@ public final class Executor {
     /// How long a click waits for Freefall's own status pill to let it through.
     var pillWait: Double = 0.15
     /// How long `axType` polls `AXValue` after an AX write returns success, so
-    /// asynchronous AX trees (Chromium/Electron `contenteditable`) settle before
-    /// falling back to key events (which would otherwise insert a duplicate copy).
+    /// asynchronous AX trees (Chromium/Electron `contenteditable`) can settle.
+    /// A successful write with no readback must never be sent again.
     public var axTypeSettleTimeout: Double = 0.2
     var axTypeSleep: (useconds_t) -> Void = { usleep($0) }
 
@@ -321,6 +344,7 @@ public final class Executor {
         lastProcess = process ?? pid.flatMap { ProcessIdentity.of($0) }
         launchingPath = path
         lastFocused = nil
+        pendingText = nil
         finderRename = nil
         selectedAll = nil
     }
@@ -606,6 +630,26 @@ public final class Executor {
             finderRename = nil
             return Self.stale
         }
+        let expected = pendingText
+        pendingText = nil
+        let originalInput = currentInput
+        defer { currentInput = originalInput }
+        let usesField: Bool
+        switch cmd {
+        case .type: usesField = true
+        case .press(let keys): usesField = Self.isSelectAll(keys, held: planHeld)
+        default: usesField = false
+        }
+        if let expected, usesField {
+            let alive = targetAlive
+            let valid = { originalInput() && alive(expected.process) }
+            guard pid == expected.process.pid, valid(),
+                  expected.current() || expected.restore(valid) else { return Self.stale }
+            // A different field may gain focus during AX reads or event
+            // preparation. Never redirect a fallback to that field.
+            currentInput = { valid() && expected.current() && originalInput() }
+            guard currentInput() else { return Self.stale }
+        }
         if lastPID != pid || cursor != nil { routeKeys(to: pid) }
         if let title = shortcutTitle {
             guard case .press(let keys) = cmd else { return Self.shortcutUnavailable }
@@ -834,7 +878,7 @@ public final class Executor {
                 let t = clock.now()
                 guard n.set(kAXFocusedAttribute, kCFBooleanTrue) else { return nil }
                 guard Self.hasFocus(n, pid: pid), stillHere(), mayPress() else { return Self.stale }
-                lastFocused = n
+                rememberTextDestination(n, pid: pid)
                 var obs = n.summary
                 obs["focused"] = "true"
                 return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: obs, planned: planned, cursor: cursor)
@@ -913,7 +957,13 @@ public final class Executor {
             return ExecOutcome(ok: false, error: "stale_target", via: "none")
         }
         let range = NSRange(location: 0, length: value.utf16.count)
-        guard field.isSettable(kAXSelectedTextRangeAttribute), currentInput(), field.setRange(range), field.readRange() == range else {
+        guard field.isSettable(kAXSelectedTextRangeAttribute) else {
+            return ExecOutcome(ok: false, error: "selection_unverified", via: "none")
+        }
+        guard field.readValue()?.utf16.elementsEqual(value.utf16) == true, matchesFocus(nil), currentInput() else {
+            return Self.stale
+        }
+        guard field.setRange(range), field.readRange() == range, matchesFocus(nil), currentInput() else {
             return ExecOutcome(ok: false, error: "selection_unverified", via: "none")
         }
         selectedAll = SelectedAll(pid: pid, field: field, matchesFocus: matchesFocus, range: range, valueHash: value.hashValue)
@@ -932,8 +982,14 @@ public final class Executor {
         if let out = typeTextEdit(text, pid: pid, requested: requested, selection: selection) { return out }
         let t = clock.now()
         let expected = Self.normalizeAXText(text)
-        guard let attribute = [kAXSelectedTextAttribute, kAXValueAttribute].first(where: field.isSettable),
-              currentInput(), field.set(attribute, text), waitForAXValue(field, matching: { Self.normalizeAXText($0) == expected }) != nil else {
+        guard let attribute = [kAXSelectedTextAttribute, kAXValueAttribute].first(where: field.isSettable) else {
+            return ExecOutcome(ok: false, error: "replacement_unverified", via: "none")
+        }
+        // Probing the editor and its writable attributes can outlive a
+        // selection. Recheck the exact field and range just before writing.
+        guard field.readValue()?.utf16.elementsEqual(value.utf16) == true, field.readRange() == selection.range,
+              selection.matchesFocus(requested), currentInput() else { return Self.stale }
+        guard field.set(attribute, text), waitForAXValue(field, matching: { Self.normalizeAXText($0) == expected }) != nil else {
             // An ambiguous write must never be retried as an append.
             return ExecOutcome(ok: false, error: "replacement_unverified", via: "none")
         }
@@ -980,10 +1036,17 @@ public final class Executor {
     func waitForAXValue(_ field: AXTextField, matching accept: (String) -> Bool) -> String? {
         let stepUs: useconds_t = 10_000  // 10 ms
         let maxPolls = max(0, Int((axTypeSettleTimeout * 1000 / 10).rounded()))
+        let deadline = clock.now() + axTypeSettleTimeout
         for attempt in 0...maxPolls {
+            // A single AX query can take longer than the entire poll interval.
+            // Always allow the initial read, even with no polling budget.
+            if attempt > 0 && clock.now() >= deadline { return nil }
             guard currentInput() else { return nil }
             if let after = field.readValue(), accept(after) { return after }
-            if attempt < maxPolls { axTypeSleep(stepUs) }
+            let remaining = deadline - clock.now()
+            if attempt < maxPolls && remaining > 0 {
+                axTypeSleep(useconds_t(min(Double(stepUs), remaining * 1_000_000)))
+            }
         }
         return nil
     }
@@ -1007,7 +1070,10 @@ public final class Executor {
     func axType(_ text: String, field: AXTextField, planned: [OSEvent],
                 stillFocused: () -> Bool = { true }) -> ExecOutcome? {
         guard !text.isEmpty else { return nil }
-        let before = field.isSecure ? "" : (field.readValue() ?? "")
+        let before = field.isSecure ? nil : field.readValue()
+        // An unreadable draft is not an empty one. Preserve the normal
+        // keyboard fallback when no AX write has been made.
+        if before == nil && !field.isSecure { return stillFocused() && currentInput() ? nil : Self.stale }
         let t = clock.now()
         // 1) Replace the selection (inserts at the caret, like typing).
         if field.isSettable(kAXSelectedTextAttribute) {
@@ -1016,28 +1082,30 @@ public final class Executor {
                 if field.isSecure {
                     return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: field.summary(), planned: planned)
                 }
-                if let after = waitForAXInsert(text, before: before, field: field, requireCountIncrease: false) {
-                    var obs = field.summary()
-                    obs["value"] = after
-                    return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: obs, planned: planned)
+                guard let before, let after = waitForAXInsert(text, before: before, field: field, requireCountIncrease: false) else {
+                    // A stale AX tree is indistinguishable from an ignored
+                    // write. Do not overwrite the draft or replay the keys.
+                    return ExecOutcome(ok: false, error: "replacement_unverified", via: "ax-insert", postedAt: t)
                 }
+                var obs = field.summary()
+                obs["value"] = after
+                return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: obs, planned: planned)
             }
         }
         // 2) Set the whole value. Empty Chromium/Electron `contenteditable`
         // fields report `"\n"` as their empty-block sentinel; drop it so we do
         // not prepend a stray leading newline/space before the dictated text.
-        let nextValue = (before == "\n" || before == "\r\n") && !text.hasPrefix("\n") ? text : before + text
-        if field.isSettable(kAXValueAttribute) {
-            guard stillFocused(), currentInput() else { return Self.stale }
+        if let before, field.isSettable(kAXValueAttribute) {
+            let nextValue = (before == "\n" || before == "\r\n") && !text.hasPrefix("\n") ? text : before + text
+            guard field.readValue()?.utf16.elementsEqual(before.utf16) == true,
+                  stillFocused(), currentInput() else { return Self.stale }
             if field.set(kAXValueAttribute, nextValue) {
-                if field.isSecure {
-                    return ExecOutcome(ok: true, via: "ax-value", postedAt: clock.now(), observed: field.summary(), planned: planned)
+                guard let after = waitForAXInsert(text, before: before, field: field, requireCountIncrease: true) else {
+                    return ExecOutcome(ok: false, error: "replacement_unverified", via: "ax-value", postedAt: t)
                 }
-                if let after = waitForAXInsert(text, before: before, field: field, requireCountIncrease: true) {
-                    var obs = field.summary()
-                    obs["value"] = after
-                    return ExecOutcome(ok: true, via: "ax-value", postedAt: clock.now(), observed: obs, planned: planned)
-                }
+                var obs = field.summary()
+                obs["value"] = after
+                return ExecOutcome(ok: true, via: "ax-value", postedAt: clock.now(), observed: obs, planned: planned)
             }
         }
         return stillFocused() && currentInput() ? nil : Self.stale
@@ -1338,7 +1406,7 @@ public final class Executor {
                 focusUnconfirmed = true
                 return false
             }
-            lastFocused = node
+            rememberTextDestination(node, pid: pid)
             return true
         }
         // The pixel path at the element's centre, for elements without the AX action.
@@ -1368,6 +1436,7 @@ public final class Executor {
             if focus() { return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: center) }
             return atCenter(.click(x: 0, y: 0, button: .left, count: 1))
         case .typeElement(_, let text):
+            defer { pendingText = nil }
             if !confirmed, Self.mayBeSecure(node) { return Self.secureFieldRefusal }
             if let selection {
                 var out = replaceSelection(selection, text: text, pid: pid, requested: node, planned: [])
@@ -1554,6 +1623,7 @@ public final class Executor {
     @discardableResult
     public func releaseAll() -> [String] {
         lastFocused = nil
+        pendingText = nil
         finderRename = nil
         selectedAll = nil
         let names = held.names

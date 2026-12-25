@@ -288,6 +288,7 @@ class Session:
         self._last_note_id = 0
         self.serial = 0
         self.sent_cmd_id = None  # the last cmd_id sent in computer.commands (dispatch.py)
+        self.awaiting_receipt = None  # only after the transport has accepted the command
         self.pending = {}
         self.audio = bytearray()
         # Bind speech to the run that was active on the first PCM packet.
@@ -452,11 +453,15 @@ class Session:
         future = self.pending[key] = asyncio.get_running_loop().create_future()
         try:
             await self.emit(kind, **data)
+            if kind == "computer.commands" and self.ws is not None:
+                self.awaiting_receipt = key
             async with asyncio.timeout(timeout):
                 return await future
         except TimeoutError:
             return None
         finally:
+            if self.awaiting_receipt == key:
+                self.awaiting_receipt = None
             self.pending.pop(key, None)
 
     def resolve(self, key, value):

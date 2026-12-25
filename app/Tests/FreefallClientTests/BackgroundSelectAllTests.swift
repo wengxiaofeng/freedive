@@ -113,6 +113,42 @@ import Testing
         }
     }
 
+    @Test func selectAllRechecksTheFieldBeforeChangingItsSelection() {
+        for change in ["focus", "value"] {
+            let ex = executor(), input = Field()
+            var field = input.field()
+            field.isSettable = { _ in
+                if change == "focus" { input.focused = false }
+                else { input.value = "海风" }
+                return true
+            }
+            let original = input.range
+            let out = ex.selectAll(field: field, pid: 42, planned: []) { _ in input.focused }
+            #expect(out.error == "stale_target")
+            #expect(ex.selectedAll == nil && input.range == original && ex.postedCount == 0)
+        }
+    }
+
+    @Test func recheckAfterAttributeProbePreventsReplacementInAChangedSelection() {
+        for change in ["focus", "value", "range"] {
+            let ex = executor(), input = Field()
+            var field = input.field()
+            field.isSettable = { attribute in
+                if attribute == kAXSelectedTextAttribute {
+                    if change == "focus" { input.focused = false }
+                    if change == "value" { input.value = "海风" }
+                    if change == "range" { input.range = NSRange(location: 2, length: 0) }
+                }
+                return true
+            }
+            let select = ex.selectAll(field: field, pid: 42, planned: []) { _ in input.focused }
+            #expect(select.ok)
+            let out = ex.execute(.type(text: "新月"), mapping: nil)
+            #expect(out.error == "stale_target")
+            #expect(ex.selectedAll == nil && input.writes.isEmpty && ex.postedCount == 0)
+        }
+    }
+
     @Test func ignoredSelectionOrWriteIsNeverRetriedAsAnAppend() {
         let ex = executor(), input = Field()
         var field = input.field()

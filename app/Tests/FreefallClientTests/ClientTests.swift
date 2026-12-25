@@ -1359,15 +1359,18 @@ import Testing
         #expect(secureOut?.observed["value"] == nil)
         #expect(secureSets == 1)
 
-        // Genuine AX no-op still returns nil so pid-events fallback remains available.
+        // Stale AX readback cannot distinguish a no-op from a delayed write.
+        // Returning nil would replay the same input through keyboard events.
         var noopSets = 0
         let noopField = Executor.AXTextField(
             readValue: { "" },
             isSettable: { $0 == kAXSelectedTextAttribute || $0 == kAXValueAttribute },
             set: { _, _ in noopSets += 1; return true }
         )
-        #expect(ex.axType("hello", field: noopField, planned: []) == nil)
-        #expect(noopSets == 2)
+        let unverified = ex.axType("hello", field: noopField, planned: [])
+        #expect(unverified?.error == "replacement_unverified")
+        #expect(unverified?.via == "ax-insert" && unverified?.postedAt != nil)
+        #expect(noopSets == 1)
     }
 
     @Test func axTypeRequiresCountIncreaseWhenAppendingDuplicateTextViaAXValue() {
@@ -1382,7 +1385,8 @@ import Testing
             isSettable: { $0 == kAXValueAttribute },
             set: { _, _ in changed = true; return true }
         )
-        #expect(ex.axType("hello", field: field, planned: []) == nil)
+        let unverified = ex.axType("hello", field: field, planned: [])
+        #expect(unverified?.error == "replacement_unverified" && unverified?.via == "ax-value")
 
         // When it truly appends a second "hello", accept it.
         var appended = false
@@ -1393,5 +1397,46 @@ import Testing
         )
         let out = ex.axType("hello", field: okField, planned: [])
         #expect(out?.ok == true && out?.via == "ax-value")
+    }
+
+    @Test func anUnreadableOrChangedDraftIsNeverReplacedWithTheNewText() {
+        let ex = Executor(mode: .background, poster: RecordingPoster())
+        for original in [nil, "draft"] as [String?] {
+            var draft = original
+            var writes = 0
+            let field = Executor.AXTextField(
+                readValue: { draft },
+                isSettable: { attribute in
+                    if attribute == kAXValueAttribute { draft = "other" }
+                    return attribute == kAXValueAttribute
+                },
+                set: { _, _ in writes += 1; return true }
+            )
+            let out = ex.axType("hello", field: field, planned: [])
+            if original == nil { #expect(out == nil) }
+            else { #expect(out?.error == "stale_target") }
+            #expect(writes == 0)
+        }
+    }
+
+    @Test func aSuccessfulAXWriteWithoutReadbackDoesNotFallThroughToKeys() {
+        for supported in [kAXSelectedTextAttribute, kAXValueAttribute] {
+            let poster = RecordingPoster()
+            let ex = Executor(mode: .drive, poster: poster)
+            ex.frontmostPID = { 42 }
+            ex.typesIntoSecureField = { false }
+            ex.axTypeSettleTimeout = 0
+            var writes = [String]()
+            let field = Executor.AXTextField(
+                readValue: { "" },
+                isSettable: { $0 == supported || $0 == kAXValueAttribute },
+                set: { attribute, _ in writes.append(attribute); return true }
+            )
+            let out = ex.typeIntoElement("hello", pid: 42, mapping: nil, focus: { true },
+                                         axInsert: { ex.axType("hello", field: field, planned: []) },
+                                         clickCenter: { Issue.record("unexpected click"); return .init(ok: false, via: "test") })
+            #expect(out.error == "replacement_unverified")
+            #expect(writes == [supported] && poster.log.isEmpty)
+        }
     }
 }

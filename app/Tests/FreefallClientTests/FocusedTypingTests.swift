@@ -3,6 +3,55 @@ import FreefallCore
 @testable import FreefallClient
 
 @Suite struct FocusedTypingTests {
+    @Test func inputAfterFocusOnlyUsesTheOriginalField() {
+        for change in ["same", "gap", "moved", "lostAgain", "restarted", "revoked"] {
+            let poster = RecordingPoster()
+            let ex = Executor(mode: .background, poster: poster)
+            let p = ProcessIdentity(pid: 200101, startSec: 5, startUsec: 1)
+            ex.boundTarget = { p }
+            ex.targetAlive = { $0 == p }
+            ex.typesIntoSecureField = { false }
+            ex.preferAX = false
+            #expect(ex.followTab(p, allowed: { true }))
+            var expected = p
+            if change == "restarted" { expected.startSec += 1 }
+            var focused = change == "same"
+            var allowed = true
+            var attempts = 0
+            ex.pendingText = .init(process: expected, current: { focused }, restore: { _ in
+                attempts += 1
+                if change == "revoked" { allowed = false }
+                focused = change == "gap"
+                return change != "moved"
+            })
+            let out = ex.guardedInput(allowed: { allowed }) {
+                ex.execute(.type(text: "sample"), mapping: nil)
+            }
+            let success = ["same", "gap"].contains(change)
+            #expect(out.ok == success)
+            #expect(attempts == (["same", "restarted"].contains(change) ? 0 : 1))
+            #expect(poster.log.isEmpty != success)
+            #expect(ex.pendingText == nil)
+        }
+    }
+
+    @Test func selectionAndTypingCannotFollowTheWrongControl() {
+        let poster = RecordingPoster()
+        let ex = Executor(mode: .background, poster: poster)
+        let p = ProcessIdentity(pid: 200102, startSec: 6, startUsec: 1)
+        ex.boundTarget = { p }
+        ex.targetAlive = { $0 == p }
+        ex.typesIntoSecureField = { false }
+        ex.preferAX = false
+        #expect(ex.followTab(p, allowed: { true }))
+        ex.pendingText = .init(process: p, current: { false }, restore: { _ in false })
+        #expect(ex.execute(.press(keys: ["cmd","a"]), mapping: nil).error == "stale_target")
+        #expect(poster.log.isEmpty)
+        ex.pendingText = .init(process: p, current: { false }, restore: { _ in false })
+        ex.releaseAll()
+        #expect(ex.pendingText == nil)
+    }
+
     @Test func wrongFieldAfterFocusOrClickReceivesNoText() {
         for focused in [false, true] {
             let poster = RecordingPoster()

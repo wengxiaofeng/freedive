@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 SETTLE_S = 0.18
 MIN_INTERVAL_S = 1.5
 MAX_UPDATES_PER_TURN = 2
+MAX_IMAGE_FAILURES = 2
 _TIMECODE = re.compile(r"[-−]?(?:\d+:)?\d{1,2}:\d{2}(?:[.,]\d+)?")
 
 
@@ -74,7 +75,7 @@ class TaskUpdates:
         self.pending: asyncio.Task | None = None
         self.observation: tuple[Frame, ElementTable | None, str | None, float, float] | None = None
         self.next_image = 0.0
-        self.images_enabled = True
+        self.image_failures = 0
 
     def begin(self) -> None:
         self.active = True
@@ -161,6 +162,7 @@ class TaskUpdates:
                 self.invalidate()
                 return
         accepted = False
+        attempted_image = False
         sent_at = b.clock.now()
         valid = frame is None or b.frame_ready is None or b.frame_ready(frame)
         if valid and not b._stopping() and not b._frames_held_now() and self.planner.can_steer:
@@ -168,13 +170,17 @@ class TaskUpdates:
                 note, images = b.visual_context(frame) if frame else ("", [])
                 if not frame or images:
                     b.usage.reserve("update" if frame else "correction", images)
+                    attempted_image = bool(images)
                     accepted = await self.planner.steer(text + ("\n" + note if note else ""), images=images)
             except Exception:
                 pass  # a failed steer must never release the old commands
+        if attempted_image:
+            # A single update can race the planner's first output. Discard
+            # that turn, but let a later turn try a new frame. Clients that
+            # consistently reject image updates fall back to fresh plans.
+            self.image_failures = 0 if accepted else self.image_failures + 1
         b._log("planner_update", frame_seq=frame.seq if frame else None, accepted=accepted)
         if not accepted or b._frames_held_now() or (frame and b.frame_ready and not b.frame_ready(frame)):
-            if frame:
-                self.images_enabled = False  # older CLI: do not spend every turn retrying
             self.invalidate()
         elif frame:
             b._vision.presented(frame)
@@ -252,7 +258,14 @@ class TaskUpdates:
             # Wait can intentionally span many changes. Recheck the queue *after*
             # yielding above: even one later queued action needs the normal abort.
             last_wait = self.waiting and self.waiting == b._turn_commands
-            settled = b._turn_mutated and self.dispatched == b._turn_commands and b._planner_checks_goal()
+            # A dialog can appear between transmission and the final input
+            # receipt. Drop any future lines immediately, but let the normal
+            # dispatcher check the receipt. Never credit an unconfirmed action
+            # or keep the batch when a command is still gated or queued.
+            final_sent = self.dispatched + 1 == b._turn_commands and getattr(b.executor, "waiting_for_input_ack", False)
+            settled = (
+                b._turn_mutated and (self.dispatched == b._turn_commands or final_sent) and b._planner_checks_goal()
+            )
             if last_wait or settled:
                 self.batch_closed = True
                 self.planner.close_batch()
@@ -270,7 +283,7 @@ class TaskUpdates:
             if (
                 b._turn_commands
                 or (not b.cfg.element_commands and bool(table) != bool(previous_table))
-                or not self.images_enabled
+                or self.image_failures >= MAX_IMAGE_FAILURES
                 or sent >= MAX_UPDATES_PER_TURN
             ):
                 # The tool batch or its app/element instructions are fixed.
