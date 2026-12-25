@@ -305,6 +305,7 @@ def test_launch_argv_turns_off_tools_and_mcp_servers(codex):
         "image_generation",
     } == disabled  # only names this Codex knows: unknown ones make it refuse to start
     assert "fast_mode" not in disabled
+    assert "omit_skill_descriptions" not in argv
     assert 'web_search="disabled"' in argv
     assert "mcp_servers.demo-server.enabled=false" in argv
     assert "mcp_servers.already-off.enabled=false" in argv  # off in the config is not proof: override it too
@@ -314,6 +315,26 @@ def test_launch_argv_turns_off_tools_and_mcp_servers(codex):
     mcp_run = next(e["argv"] for e in codex.entries() if "mcp" in e.get("argv", []))
     assert mcp_run[-3:] == ["mcp", "list", "--json"] and "plugins" in mcp_run
     assert not any("plugin-server" in a for a in argv)
+
+
+def test_brief_skill_catalog_is_scoped_to_supported_codex_processes():
+    calls = []
+
+    def run(argv):
+        calls.append(argv)
+        if argv[1:] == ["features", "list"]:
+            return SimpleNamespace(
+                returncode=0, stdout="shell_tool stable true\nomit_skill_descriptions under development false\n"
+            )
+        assert argv[-3:] == ["mcp", "list", "--json"]
+        return SimpleNamespace(returncode=0, stdout='[{"name":"example"}]')
+
+    argv = chatgpt.launch_argv("/x/codex", run)
+    flags = calls[1][1:-3]
+    assert flags == ["--disable", "shell_tool", "--enable", "omit_skill_descriptions"]
+    assert argv[2 : 2 + len(flags)] == flags
+    assert chatgpt.disabled_mcp_servers(argv) == {"example"}
+    assert len(calls) == 2
 
 
 def test_plugin_servers_seen_without_the_disable_flags_would_break_the_launch(codex):

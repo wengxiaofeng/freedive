@@ -372,7 +372,7 @@ MCP_LIST_FAILED = "could not list Codex MCP servers, so Freefall cannot turn the
 def mcp_server_names(codex: str, run: Callable[..., Any] = _run, flags: Sequence[str] = ()) -> list[str] | None:
     """Names of every MCP server in the user's Codex config (only the names are
     kept), or None when the list cannot be read completely. `flags` are the
-    app-server's `--disable` flags: with plugins off, plugin servers are gone,
+    app-server's feature flags: with plugins off, plugin servers are gone,
     and an override for a server Codex does not have makes it refuse to start."""
     r = run([codex, *flags, "mcp", "list", "--json"])
     if r is None or r.returncode != 0:
@@ -402,6 +402,11 @@ def launch_argv(codex: str, run: Callable[..., Any] = _run) -> list[str]:
             "Update Codex (`codex --version`) and try again."
         )
     flags = [x for f in DISABLE_FEATURES if f in features for x in ("--disable", f)]
+    # The planner only has Freefall commands. Avoid paying for descriptions
+    # of unrelated host skills in each new thread. Older CLIs reject unknown
+    # feature names, so use the same capability check as the lockdown flags.
+    if "omit_skill_descriptions" in features:
+        flags.extend(("--enable", "omit_skill_descriptions"))
     names = mcp_server_names(codex, run, flags)
     if names is None:
         raise ProviderError(MCP_LIST_FAILED)
@@ -833,6 +838,9 @@ class _Steer:
         await self.resume.wait()
 
 
+ACTION_COMPLETION_GRACE_S = 2.0
+
+
 @dataclass
 class _Turn:
     client: CodexClient
@@ -843,7 +851,22 @@ class _Turn:
     output_started: bool = False
     commands_done: bool = False
     batch_closed: bool = False
+    completion_deadline: float = float("inf")
     stopped: bool = False
+
+    async def read_event(self, deadline: float) -> dict | None:
+        """Bound the whole post-action drain, even when events keep arriving."""
+        end = min(deadline, self.completion_deadline)
+        try:
+            if asyncio.get_running_loop().time() >= end:
+                raise TimeoutError
+            async with asyncio.timeout_at(end):
+                return await self.queue.get()
+        except TimeoutError:
+            if end == deadline:
+                raise  # the normal turn timeout is still a provider error
+            self.stop()  # no confirmed completion, retire this thread
+            return None
 
     async def observe(self, msg: dict) -> None:
         method = msg.get("method")
@@ -1031,6 +1054,15 @@ class ChatGPTProvider:
         """Drop later calls on a stale view. Only a normal completion keeps the thread."""
         if self._active:
             self._active.batch_closed = True
+
+    def close_action_batch(self) -> None:
+        """Reject the remaining commands and briefly await a matching completion."""
+        turn = self._active
+        if turn:
+            turn.batch_closed = True
+            turn.completion_deadline = min(
+                turn.completion_deadline, asyncio.get_running_loop().time() + ACTION_COMPLETION_GRACE_S
+            )
 
     async def steer(self, text: str, *, images: Sequence[Frame] = ()) -> bool:
         """Append input only before any output. On False, the brain replans.
@@ -1226,10 +1258,7 @@ class ChatGPTProvider:
                     # No completion yet. The normal cleanup interrupts the
                     # remaining chat response and retires the unfinished thread.
                     return
-                if deadline - asyncio.get_running_loop().time() <= 0:
-                    raise TimeoutError
-                async with asyncio.timeout_at(deadline):
-                    msg = await queue.get()
+                msg = await active.read_event(deadline)
                 if client.account_changed:
                     raise ProviderError("Codex account changed. Task stopped before further input.")
                 if active.stopped:

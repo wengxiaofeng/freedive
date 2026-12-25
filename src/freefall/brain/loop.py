@@ -2752,7 +2752,12 @@ class Brain:
                     # intended effect. Even an ACK only proves key delivery.
                     done_queued = True
                     if updates:
-                        updates.planner.finish_commands()
+                        # Another observation is needed. Close the old batch
+                        # now, but let a scoped planner finish its turn while
+                        # the dispatcher checks the action's receipt.
+                        updates.batch_closed = True
+                        close = getattr(updates.planner, "close_action_batch", updates.planner.finish_commands)
+                        close()
                 elif p.verb == "done":
                     done_queued = True
                     if updates and not (n_cmds > 1 and self._planner_checks_goal()):
