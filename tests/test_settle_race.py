@@ -28,6 +28,73 @@ from test_server import client, send, until
 TIMEOUT = 1.5
 
 
+def test_settle_shares_one_response_budget_with_stream_completion(monkeypatch):
+    from test_brain import make
+
+    brain, *_ = make([], dry_run=False, app_response_timeout_s=TIMEOUT)
+    waits = []
+
+    async def record(post, timeout, client_t):
+        waits.append((post, timeout, client_t))
+
+    monkeypatch.setattr(brain.ring, "wait_change_after", record)
+    monkeypatch.setattr(brain.clock, "now", lambda: 10.0)
+    for stamp, client_stamp in [(9.0, 4.0), (8.0, 5.0), (7.0, None), (10.1, None)]:
+        brain._last_dispatch_t, brain._last_dispatch_client_t = stamp, client_stamp
+        brain._dispatch_settled = False
+        asyncio.run(brain._settle())
+        asyncio.run(brain._settle())  # a done-only turn must not wait again
+    assert waits == [(9.0, 0.5, 4.0), (8.0, META_GRACE_S, 5.0), (7.0, 0.0, None), (10.1, TIMEOUT, None)]
+
+
+def test_expired_budget_still_checks_the_buffer_for_a_post_input_frame(monkeypatch):
+    from test_brain import make
+
+    brain, *_ = make([], dry_run=False, app_response_timeout_s=TIMEOUT)
+    monkeypatch.setattr(brain.clock, "now", lambda: 10.0)
+    brain._last_dispatch_t = 3.0
+    brain._dispatch_settled = False
+    brain.ring.push(Frame(b"changed", 1280, 831, 3.1))
+    original = brain.ring.wait_change_after
+
+    async def check(post, timeout, client_t):
+        assert timeout == 0.0
+        result = await original(post, timeout, client_t)
+        assert result is brain.ring.newest()
+        return result
+
+    monkeypatch.setattr(brain.ring, "wait_change_after", check)
+    assert not asyncio.run(brain._settle())
+    assert brain._dispatch_settled
+
+
+def test_jpeg_arriving_at_the_deadline_cannot_bypass_the_capture_time_check(monkeypatch):
+    from freefall.commands import parse_line
+    from test_brain import make
+
+    brain, *_ = make([], dry_run=False, app_response_timeout_s=TIMEOUT)
+    brain._last_mutating_cmd = parse_line("click 10 10")
+    brain._last_dispatch_t = 3.0
+    brain._last_dispatch_client_t = brain._last_posted_client_t = 1.5
+    brain._seq_at_mutation, brain._changes_at_mutation = brain.ring.seq, brain.ring.changes
+    brain._dispatch_settled = False
+    frame = Frame(b"changed", 1280, 831, 4.5, changed=True, meta={"client_ts": 2.0})
+
+    async def deadline(*args, **kwargs):
+        brain.ring.push(frame)
+        return None
+
+    monkeypatch.setattr(brain.ring, "wait_change_after", deadline)
+    assert asyncio.run(brain._settle())
+    assert brain._unanswered_input
+    frame.meta.update(captured=1.4, meta_received=True)
+    assert not brain._moved_since_mutation(1.5)
+    frame.meta["captured"] = 1.6
+    assert brain._moved_since_mutation(1.5)
+    del frame.meta["captured"]
+    assert brain._moved_since_mutation(1.5)
+
+
 def jpeg(color):
     buf = BytesIO()
     Image.new("RGB", (128, 96), color).save(buf, "JPEG")

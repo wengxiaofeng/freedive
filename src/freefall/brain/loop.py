@@ -25,7 +25,7 @@ from ..act.focus import FrontApp, bring_to_front
 from ..act.mapping import Mapping
 from ..capture.keyframes import mapping_changed
 from ..capture.targets import CONTACT, TargetArea, stale, wait_for_mapping
-from ..capture.ring import shows_after
+from ..capture.ring import META_GRACE_S, shows_after
 from ..clock import ActionTiming, SessionClock
 from .. import draw
 from ..commands import (
@@ -964,6 +964,8 @@ class Brain:
         self._interrupt_reasons.append(reason)
         del self._interrupt_reasons[:-8]  # only the reasons still pending are read
         self.interrupted.set()
+        if self._updates and self._updates.cancel_drain is not None:
+            self._updates.cancel_drain.set()
         self._log("interrupt", reason=reason)
 
     @property
@@ -2422,11 +2424,20 @@ class Brain:
         be silent for seconds (reading the screenshot, a slow local server);
         closing the request makes a local server stop generating, so the next
         turn does not queue behind a reply nobody reads."""
-        while not (self.interrupted.is_set() or self.killswitch.stopped):
+        while not self.killswitch.stopped:
+            stop = self.interrupted
+            if stop.is_set():
+                # Input is already revoked. Only the provider's bounded wait
+                # for a sealed batch may continue; any further interrupt
+                # (including a correction or refusal) cancels that wait too.
+                drain = self._updates.cancel_drain if self._updates else None
+                if drain is None or drain.is_set() or self._frames_held_now():
+                    break
+                stop = drain
             # The kill switch is set from other threads, with no event to wait on.
             try:
                 async with asyncio.timeout(KILL_POLL_S):
-                    await self.interrupted.wait()
+                    await stop.wait()
             except TimeoutError:
                 pass
         if self._reading is not None:
@@ -3434,8 +3445,15 @@ class Brain:
         # A later wait, inspect or done-only turn has no new action to settle.
         # Keep the dispatch clocks for fresh-frame checks and stale-plan detection.
         if not self.cfg.dry_run and self._last_dispatch_t is not None and not self._dispatch_settled:
+            # The app has been responding since the post/ack, including while
+            # the planner finished streaming. Scan even after the deadline:
+            # the response may already be in the ring. Allow a client JPEG's
+            # capture timestamp to catch up, without restarting the full wait.
+            timeout = self.cfg.app_response_timeout_s
+            elapsed = max(0.0, self.clock.now() - self._last_dispatch_t)
+            grace = min(timeout, META_GRACE_S) if self._last_dispatch_client_t is not None else 0.0
             changed = await self.ring.wait_change_after(
-                self._last_dispatch_t, self.cfg.app_response_timeout_s, client_t=self._last_dispatch_client_t
+                self._last_dispatch_t, max(grace, timeout - elapsed), client_t=self._last_dispatch_client_t
             )
             moved = self._moved_since_mutation(self._last_posted_client_t)
             if changed is None and not moved and self._last_mutating_cmd is not None:
@@ -3504,6 +3522,11 @@ class Brain:
             return True  # some fell out of the ring: their capture time is unknown
         for f in new:
             cap = f.meta.get("captured")
+            # A socket JPEG can arrive just before the response deadline.
+            # Do not bypass wait_change_after's metadata grace via this
+            # fallback. A legacy client's completed metadata still counts.
+            if cap is None and "client_ts" in f.meta and not f.meta.get("meta_received"):
+                continue
             if not isinstance(cap, (int, float)) or isinstance(cap, bool) or cap >= client_t:
                 return True
         return False

@@ -70,6 +70,7 @@ class TaskUpdates:
         self.dispatched = 0
         self.waiting = 0
         self.batch_closed = False
+        self.cancel_drain: asyncio.Event | None = None
         self.replan = False
         self.revision = 0
         self.pending: asyncio.Task | None = None
@@ -82,6 +83,7 @@ class TaskUpdates:
         self.dispatched = 0
         self.waiting = 0
         self.batch_closed = False
+        self.cancel_drain = None
         self.replan = False
         self.observation = None
 
@@ -270,7 +272,8 @@ class TaskUpdates:
             # receipt. Drop any future lines immediately, but let the normal
             # dispatcher check the receipt. Never credit an unconfirmed action
             # or keep the batch when a command is still gated or queued.
-            final_sent = self.dispatched + 1 == b._turn_commands and getattr(b.executor, "waiting_for_input_ack", False)
+            sent_input = getattr(b.executor, "waiting_for_input_ack", False)
+            final_sent = self.dispatched + 1 == b._turn_commands and sent_input
             # The first mutation can also be the last one. A pending receipt
             # only closes the stream. Dispatch still owns success and failure.
             settled = (
@@ -279,6 +282,28 @@ class TaskUpdates:
             if last_wait or settled:
                 self.batch_closed = True
                 self.planner.close_batch()
+                return
+            # A mutation may repaint the screen while its receipt is still
+            # pending and a later shortcut/open is already queued. Revoke the
+            # whole queue synchronously as usual. Only a sealed action batch
+            # can still drain its bounded completion, never another command.
+            remaining = b._turn_commands - self.dispatched - 1
+            if (
+                self.batch_closed
+                and sent_input
+                and remaining > 0
+                and not layout
+                and not b.gate.held
+                and not b.speech_paused
+                and b._planner_checks_goal()
+                and callable(getattr(self.planner, "close_action_batch", None))
+            ):
+                b.feedback.append(
+                    f"The screen changed before the input receipt. The {remaining} queued command(s) after "
+                    "that input did not run. Check the latest screen and receipt before continuing."
+                )
+                self.invalidate()
+                self.cancel_drain = asyncio.Event()
                 return
             if (
                 not b._turn_commands

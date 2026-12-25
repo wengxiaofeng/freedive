@@ -9,9 +9,80 @@ from test_chatgpt_provider import MSGS, note, requests, run_memory, tool_request
 from test_codex_feedback import echo, push, reply, screen
 from test_server import client, until
 from test_visual_trigger import WINDOW, watch
+from test_visual_review import codex_task, desktop
 
 from freefall.brain import updates
 from freefall.providers import chatgpt
+
+
+@pytest.mark.parametrize("change", ["paint", "correction", "layout", "privacy", "timeout", "refusal", "unsealed"])
+def test_repaint_before_input_receipt_discards_the_queue_but_can_drain_a_sealed_batch(monkeypatch, change):
+    as_brain_host(monkeypatch, "macos")
+    monkeypatch.setattr(updates, "SETTLE_S", 0)
+    if change == "timeout":
+        monkeypatch.setattr(chatgpt, "ACTION_COMPLETION_GRACE_S", 0.1)
+    brain, _, _ = desktop(platform="macos", app_client=True, menu_shortcuts=True, replan_check=True)
+    sent, release = asyncio.Event(), asyncio.Event()
+    execute = brain.executor.execute
+    calls = []
+
+    async def dispatch(cmd, frame):
+        calls.append(cmd.verb)
+        result = await execute(cmd, frame)
+        if cmd.verb == "type":
+            brain.executor.waiting_for_input_ack = True
+            sent.set()
+            await release.wait()
+            brain.executor.waiting_for_input_ack = False
+            if change == "refusal":
+                brain.interrupt("command rejected")
+        return result
+
+    brain.executor.execute = dispatch
+    newer = screen("blue", windows=2 if change == "layout" else 1, hold_generation=int(change == "privacy"))
+    push(brain, screen("white", windows=1))
+
+    async def turn(t):
+        if len(requests(t, "turn/start")) > 1:
+            reply(t, 'done "checked"', "U2")
+            return
+        lines = 'type "sample"\npress return'
+        if change != "unsealed":
+            lines += '\npress cmd+s "Save"'
+        t.from_codex.put_nowait(tool_request(lines))
+        await sent.wait()
+        while brain._turn_commands < (2 if change == "unsealed" else 3):
+            await asyncio.sleep(0)
+        push(brain, newer)
+        await brain.interrupted.wait()
+        assert brain._updates.replan
+        assert (brain._updates.cancel_drain is not None) == (change in {"paint", "correction", "timeout", "refusal"})
+        if change == "correction":
+            assert brain.steer("Keep it as a draft")
+        if change == "paint":
+            late = tool_request("click 10 10")
+            late["id"], late["params"]["callId"] = 1001, "late"
+            t.from_codex.put_nowait(late)
+            t.from_codex.put_nowait(note("turn/completed", turn={"id": "U", "status": "completed"}))
+        release.set()
+
+    result, t = codex_task(brain, "Type a phrase and save", turn)
+    assert result.summary == "checked"
+    assert calls == ["type", "done"]
+    turns = requests(t, "turn/start")
+    assert [turn["threadId"] for turn in turns] == ["T", "T" if change == "paint" else "T2"]
+    assert turns[-1]["input"][-2]["url"] == newer.data_url()
+    feedback = turns[-1]["input"][-1]["text"]
+    if change == "paint":
+        assert "2 queued command(s)" in feedback
+        assert 'type "sample" (ok)' in feedback
+        assert "press return (ok)" not in feedback and 'press cmd+s "Save" (ok)' not in feedback
+        assert not requests(t, "turn/interrupt")
+        assert next(m for m in t.sent if m.get("id") == 1001)["result"]["success"] is False
+    else:
+        assert requests(t, "turn/interrupt") == [{"threadId": "T", "turnId": "U"}]
+    if change == "correction":
+        assert "Keep it as a draft" in feedback
 
 
 @pytest.mark.parametrize(
