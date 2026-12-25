@@ -257,7 +257,8 @@ def test_doctor_reports_presence_and_sign_in_without_tokens(codex):
     line, fix = chatgpt_plan_check(cfg)
     assert "signed in with ChatGPT" in line and codex.exe in line and fix is None
     codex.mode("api-key")
-    line, _ = chatgpt_plan_check(cfg)
+    line, fix = chatgpt_plan_check(cfg)
+    assert "codex login" in fix
     assert "API key" in line and "sk-" not in line and "1234" not in line  # the CLI's masked key is never echoed
     codex.mode("signed-out")
     line, fix = chatgpt_plan_check(cfg)
@@ -460,7 +461,8 @@ class MemoryTransport(chatgpt.Transport):
         await self.from_codex.put(None)
 
 
-async def fake_codex(t: MemoryTransport, on_turn):
+async def fake_codex(t: MemoryTransport, on_turn, on_steer=None):
+    thread_no = turn_no = 0
     while True:
         msg = await t.to_codex.get()
         m, rid = msg.get("method"), msg.get("id")
@@ -471,18 +473,24 @@ async def fake_codex(t: MemoryTransport, on_turn):
         elif m == "mcpServerStatus/list":
             await t.from_codex.put({"id": rid, "result": {"data": [], "nextCursor": None}})
         elif m == "thread/start":
-            await t.from_codex.put({"id": rid, "result": {"thread": {"id": "T"}}})
+            thread_no += 1
+            thread = "T" if thread_no == 1 else f"T{thread_no}"
+            await t.from_codex.put({"id": rid, "result": {"thread": {"id": thread}}})
         elif m == "turn/start":
-            await t.from_codex.put({"id": rid, "result": {"turn": {"id": "U", "status": "inProgress", "items": []}}})
+            turn_no += 1
+            turn = "U" if turn_no == 1 else f"U{turn_no}"
+            await t.from_codex.put({"id": rid, "result": {"turn": {"id": turn, "status": "inProgress", "items": []}}})
             await on_turn(t)
-        elif m == "turn/interrupt":
+        elif m == "turn/steer" and on_steer:
+            await on_steer(t, msg)
+        elif m in ("turn/interrupt", "thread/unsubscribe"):
             await t.from_codex.put({"id": rid, "result": {}})
 
 
-def run_memory(on_turn, consume):
+def run_memory(on_turn, consume, on_steer=None):
     async def go():
         t = MemoryTransport()
-        peer = asyncio.create_task(fake_codex(t, on_turn))
+        peer = asyncio.create_task(fake_codex(t, on_turn, on_steer))
         p = chatgpt.ChatGPTProvider("", argv=["codex", "app-server"], transport_factory=lambda argv, cwd: t)
         try:
             return await consume(p), t
@@ -495,6 +503,268 @@ def run_memory(on_turn, consume):
 
 def note(method, **params):
     return {"method": method, "params": {"threadId": "T", "turnId": "U", **params}}
+
+
+def requests(t, method):
+    return [msg["params"] for msg in t.sent if msg.get("method") == method]
+
+
+async def read_turn(p, messages=MSGS):
+    return [line async for line in p.stream(messages)]
+
+
+async def waiting_turn(t):
+    pass
+
+
+async def start_waiting(p):
+    stream = asyncio.create_task(read_turn(p))
+    async with asyncio.timeout(2):
+        while not p.can_steer:
+            if stream.done():
+                pytest.fail(f"turn ended before the first update: {stream.result()}")
+            await asyncio.sleep(0)
+    return stream
+
+
+def tool_request(line, **params):
+    return {
+        "id": 1000,
+        **note("item/tool/call", callId="call", tool=chatgpt.TOOL_NAME, arguments={"lines": [line]}, **params),
+    }
+
+
+def test_prepared_thread_requires_matching_instructions_and_is_claimed_only_once():
+    async def turn(t):
+        turns = requests(t, "turn/start")
+        thread = turns[-1]["threadId"]
+        turn = "U" if len(turns) == 1 else "U2"
+        await t.from_codex.put(tool_request('done "ok"', threadId=thread, turnId=turn))
+        await t.from_codex.put(note("turn/completed", threadId=thread, turn={"id": turn, "status": "completed"}))
+
+    async def consume(base):
+        warm = base.prepare_task("Guide only")
+        assert base.prepare_task("Guide only") is warm
+        await warm
+        first = base.for_task()
+        assert await read_turn(first)  # prompt changed, never send input on the Guide thread
+        await first.aclose()
+        await base.prepare_task(MSGS[0].content)
+        second = base.for_task()
+        assert await read_turn(second)
+        await second.aclose()
+        await base.prepare_task(MSGS[0].content)
+        await base.aclose()  # disconnect before claiming the standby
+
+    _, t = run_memory(turn, consume)
+    assert [p["threadId"] for p in requests(t, "turn/start")] == ["T2", "T3"]
+    assert [p["threadId"] for p in requests(t, "thread/unsubscribe")] == ["T", "T2", "T3", "T4"]
+
+
+@pytest.mark.parametrize("cancel", ["turn", "warmup", "close"])
+def test_cold_start_cancellation_does_not_poison_the_next_turn(cancel):
+    async def turn(t):
+        await t.from_codex.put(tool_request('done "revised"'))
+        await t.from_codex.put(note("turn/completed", turn={"id": "U", "status": "completed"}))
+
+    async def consume(base):
+        started, release = asyncio.Event(), asyncio.Event()
+        connect = base._client
+
+        async def cold_start():
+            started.set()
+            await release.wait()
+            return await connect()
+
+        base._client = cold_start
+        warm = base.prepare_task(MSGS[0].content)
+        planner = base.for_task()
+        await started.wait()
+        first = asyncio.create_task(read_turn(planner))
+        await asyncio.sleep(0)
+        assert planner._busy
+        if cancel == "turn":
+            first.cancel()  # The brain interrupts the old stream on a correction.
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            assert not warm.cancelled()
+            release.set()
+            first = asyncio.create_task(read_turn(planner))
+        elif cancel == "warmup":
+            warm.cancel()
+        else:
+            await planner.aclose()
+            assert warm.cancelled()
+            assert await first == []
+            return
+        assert await first == ['done "revised"\n']
+        assert planner._preparing is None
+        await planner.aclose()
+
+    _, t = run_memory(turn, consume)
+    assert len(requests(t, "turn/start")) == int(cancel != "close")
+
+
+def test_task_reuses_only_its_thread_and_discards_late_events():
+    async def turn(t):
+        turns = requests(t, "turn/start")
+        thread = turns[-1]["threadId"]
+        current = "U" if len(turns) == 1 else f"U{len(turns)}"
+        if len(turns) == 2:
+            await t.from_codex.put(tool_request("press return"))  # late: same thread, previous turn
+            await t.from_codex.put(note("turn/completed", turn={"id": "U", "status": "completed"}))
+        await t.from_codex.put(note("item/agentMessage/delta", threadId=thread, turnId=current, delta="wait 10"))
+        await t.from_codex.put(
+            {"method": "turn/completed", "params": {"threadId": thread, "turn": {"id": current, "status": "completed"}}}
+        )
+
+    async def consume(base):
+        first, second = base.for_task(), base.for_task()
+        changed = [Message("system", "new boundaries"), MSGS[1]]
+        for p, messages in ((first, MSGS), (first, MSGS), (second, MSGS), (first, changed), (base, MSGS), (base, MSGS)):
+            assert await read_turn(p, messages) == ["wait 10\n"]
+        await first.aclose()
+        await second.aclose()
+        with pytest.raises(ProviderError, match="closed"):
+            await read_turn(first)
+
+    _, t = run_memory(turn, consume)
+    assert [p["threadId"] for p in requests(t, "turn/start")] == ["T", "T", "T2", "T3", "T4", "T5"]
+    assert {p["threadId"] for p in requests(t, "thread/unsubscribe")} == {"T", "T2", "T3"}
+    assert all(p["ephemeral"] and p["sandbox"] == "read-only" for p in requests(t, "thread/start"))
+    assert not requests(t, "turn/interrupt")
+    assert any(msg.get("id") == 1000 and "error" in msg for msg in t.sent)
+
+
+@pytest.mark.parametrize("echo_first", [True, False])
+def test_steer_accepts_only_the_corresponding_user_message_and_turn(echo_first):
+    async def update(t, msg):
+        echo = note("item/started", item={"type": "userMessage", "clientId": msg["params"]["clientUserMessageId"]})
+        reply = {"id": msg["id"], "result": {"turnId": "U"}}
+        for event in [echo, reply] if echo_first else [reply, echo]:
+            await t.from_codex.put(event)
+            await asyncio.sleep(0)
+        await t.from_codex.put(tool_request("press tab"))
+        await t.from_codex.put(note("turn/completed", turn={"id": "U", "status": "completed"}))
+
+    async def consume(base):
+        p = base.for_task()
+        assert not await p.steer("too soon")
+        stream = await start_waiting(p)
+        assert not base.can_steer
+        assert await p.steer("new screen", images=[FRAME])
+        assert await stream == ["press tab\n"]
+        assert not await p.steer("too late")
+        await p.aclose()
+
+    _, t = run_memory(waiting_turn, consume, update)
+    (params,) = requests(t, "turn/steer")
+    assert params["expectedTurnId"] == "U" and params["threadId"] == "T"
+    assert params["input"] == [
+        {"type": "image", "url": FRAME.data_url()},
+        {"type": "text", "text": "new screen", "text_elements": []},
+    ]
+    assert not requests(t, "turn/interrupt")
+
+
+@pytest.mark.parametrize(
+    "race", ["call", "text", "completion", "error", "no-echo", "old-turn", "unsupported", "timeout"]
+)
+def test_unconfirmed_update_never_releases_old_commands(race, monkeypatch):
+    monkeypatch.setattr(chatgpt, "STEER_TIMEOUT_S", 0.1)
+
+    async def update(t, msg):
+        if race == "timeout":
+            return
+        if race == "unsupported":
+            await t.from_codex.put({"id": msg["id"], "error": {"message": "unknown method"}})
+        else:
+            await t.from_codex.put({"id": msg["id"], "result": {"turnId": "old" if race == "old-turn" else "U"}})
+        await t.from_codex.put(note("item/started", item={"type": "userMessage", "clientId": "different"}))
+        if race == "no-echo":
+            return
+        if race == "completion":
+            await t.from_codex.put(note("turn/completed", turn={"id": "U", "status": "completed"}))
+        if race == "text":
+            await t.from_codex.put(note("item/agentMessage/delta", delta="press return"))
+        if race == "error":
+            await t.from_codex.put(note("error", willRetry=False, error={"message": "failed"}))
+        await t.from_codex.put(tool_request("press return"))
+        await t.from_codex.put(note("turn/completed", turn={"id": "U", "status": "completed"}))
+
+    async def consume(base):
+        p = base.for_task()
+        stream = await start_waiting(p)
+        assert not await p.steer("change the task")
+        assert not stream.done()  # the brain can set its interrupt before the stream ends
+        assert await stream == []
+        assert not p.can_steer
+        await p.aclose()
+
+    _, t = run_memory(waiting_turn, consume, update)
+    assert requests(t, "turn/interrupt") == [{"threadId": "T", "turnId": "U"}]
+    assert requests(t, "thread/unsubscribe") == [{"threadId": "T"}]
+
+
+def test_closing_a_task_interrupts_and_abandons_its_pending_turn():
+    async def consume(base):
+        p = base.for_task()
+        stream = await start_waiting(p)
+        with pytest.raises(ProviderError, match="already planning"):
+            await read_turn(p)
+        await p.aclose()
+        assert not p.can_steer
+        assert await stream == []
+
+    _, t = run_memory(waiting_turn, consume)
+    assert requests(t, "turn/interrupt") == [{"threadId": "T", "turnId": "U"}]
+    assert requests(t, "thread/unsubscribe") == [{"threadId": "T"}]
+
+
+def test_after_first_output_no_steering_and_cancellation_replaces_the_thread():
+    async def turn(t):
+        if len(requests(t, "turn/start")) == 1:
+            await t.from_codex.put(tool_request("press tab"))
+        else:
+            await t.from_codex.put(tool_request("wait 10", threadId="T2", turnId="U2"))
+            await t.from_codex.put(note("turn/completed", threadId="T2", turn={"id": "U2", "status": "completed"}))
+
+    async def consume(base):
+        p = base.for_task()
+        stream = p.stream(MSGS)
+        assert await anext(stream) == "press tab\n"
+        assert not p.can_steer and not await p.steer("too late")
+        await stream.aclose()
+        assert await read_turn(p) == ["wait 10\n"]
+        await p.aclose()
+
+    _, t = run_memory(turn, consume)
+    assert not requests(t, "turn/steer")
+    assert requests(t, "turn/interrupt") == [{"threadId": "T", "turnId": "U"}]
+    assert [p["threadId"] for p in requests(t, "turn/start")] == ["T", "T2"]
+
+
+def test_cancelling_steer_cannot_allow_an_old_call():
+    arrived = asyncio.Event()
+
+    async def update(t, msg):
+        await t.from_codex.put(tool_request("press return"))
+        arrived.set()  # no RPC acknowledgement
+
+    async def consume(base):
+        p = base.for_task()
+        stream = await start_waiting(p)
+        correction = asyncio.create_task(p.steer("change the task"))
+        await arrived.wait()
+        assert not p.can_steer
+        correction.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await correction
+        assert await stream == []
+        await p.aclose()
+
+    _, t = run_memory(waiting_turn, consume, update)
+    assert requests(t, "turn/interrupt") == [{"threadId": "T", "turnId": "U"}]
 
 
 def test_tool_call_lines_stream_out_and_codex_gets_an_answer():
@@ -562,6 +832,76 @@ def test_a_cancelled_request_is_cancelled_at_every_loop_step():
         return lost
 
     assert asyncio.run(go()) == []
+
+
+@pytest.mark.parametrize("phase", ["thread/start", "turn/start", "active"])
+def test_stop_observation_retires_even_late_start_ids(phase):
+    async def go():
+        t = MemoryTransport()
+        client = chatgpt.CodexClient(t)
+        client.account = {"type": "chatgpt"}
+        client._reader = asyncio.create_task(client._read_loop())
+        p = chatgpt.ChatGPTProvider()
+        p._connection = client
+        try:
+            async with asyncio.timeout(2):
+                read = asyncio.create_task(p.read_screen(MSGS, [FRAME], {}))
+                for method, result in (
+                    ("thread/start", {"thread": {"id": "T"}}),
+                    ("turn/start", {"turn": {"id": "U"}}),
+                ):
+                    start = await t.to_codex.get()
+                    assert start["method"] == method
+                    if phase == method:
+                        break
+                    await t.from_codex.put({"id": start["id"], "result": result})
+                if phase == "active":
+                    queue = client._threads["T"]
+                    queue.put_nowait(note("item/started", item={"type": "reasoning"}))
+                    while not queue.empty():
+                        await asyncio.sleep(0)
+                read.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await read  # immediate, before we let the RPC complete
+                assert not client._threads
+                if phase != "active":
+                    await t.from_codex.put({"id": start["id"], "result": result})
+                for _ in range(1 if phase == "thread/start" else 2):
+                    cleanup = await t.to_codex.get()
+                    await t.from_codex.put({"id": cleanup["id"], "result": {}})
+                assert requests(t, "thread/unsubscribe") == [{"threadId": "T"}]
+                turns = requests(t, "turn/interrupt")
+                assert turns == ([] if phase == "thread/start" else [{"threadId": "T", "turnId": "U"}])
+                if phase == "active":
+                    assert t.sent[-2]["method"] == "turn/interrupt"
+        finally:
+            await client.close()
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("disconnect", [False, True])
+def test_abandoned_start_without_a_reply_is_reaped(monkeypatch, disconnect):
+    if not disconnect:
+        monkeypatch.setattr(chatgpt, "LATE_START_S", 0.01)
+
+    async def go():
+        t = MemoryTransport()
+        client = chatgpt.CodexClient(t)
+        client._reader = asyncio.create_task(client._read_loop())
+        with pytest.raises(ProviderError, match="did not answer"):
+            await client.request("thread/start", {}, timeout=0)
+        assert client._pending
+        if disconnect:
+            await client.close()
+        async with asyncio.timeout(1):
+            while client._pending:
+                await asyncio.sleep(0)
+        assert not client._cleanup
+        if not disconnect:
+            await client.close()
+
+    asyncio.run(go())
 
 
 def test_a_cancel_that_lands_as_a_message_arrives_still_cancels_the_turn():
@@ -814,6 +1154,24 @@ def test_one_codex_process_serves_many_turns(codex):
     assert sum(1 for e in codex.entries() if e.get("argv", [None])[0] == "app-server") == 1
 
 
+def test_task_recreates_its_thread_after_process_restart(codex):
+    async def go():
+        p = provider_for(codex).for_task()
+        try:
+            assert await read_turn(p)
+            assert await read_turn(p)
+            await chatgpt.close_all()
+            assert await read_turn(p)
+        finally:
+            await p.aclose()
+            await chatgpt.close_all()
+
+    asyncio.run(go())
+    methods = [e["in"].get("method") for e in codex.entries() if "in" in e]
+    assert methods.count("thread/start") == 2
+    assert methods.count("turn/start") == 3
+
+
 # ------------------------------------------------- end to end: brain -> dry-run action
 def jpeg_frame(seq=1):
     buf = BytesIO()
@@ -885,3 +1243,50 @@ def test_open_a_new_safari_tab_reaches_a_dry_run_action_on_fixture_app(codex):
         f"\nDONE CHECK: {len(cmds)} dry-run command(s) {[c['line'] for c in cmds]}, "
         f"{len(safety)} safety check(s) allow, final state {final['state']}"
     )
+
+
+def test_chatgpt_provider_rejects_an_api_key_before_any_task_or_image(codex):
+    codex.mode("api-key")
+    with pytest.raises(ProviderError, match="API key billing is disabled"):
+        collect(provider_for(codex))
+    assert not any(e.get("in", {}).get("method") in ("thread/start", "turn/start") for e in codex.entries())
+
+
+def test_account_update_drops_pending_tool_calls_and_the_old_session():
+    async def turn(t):
+        t.from_codex.put_nowait({"method": "account/updated", "params": {"authMode": None}})
+        t.from_codex.put_nowait(tool_request("click 41 29"))
+
+    async def consume(p):
+        planner = p.for_task()
+        with pytest.raises(ProviderError, match="account changed|not running|stopped"):
+            await read_turn(planner)
+        assert not planner.can_steer
+        with pytest.raises(ProviderError, match="account changed"):
+            await read_turn(planner)
+        await planner.aclose()
+
+    _, t = run_memory(turn, consume)
+    assert len(requests(t, "turn/start")) == 1
+
+
+def test_hold_generation_retires_old_thread_and_auto_effort_only_escalates_for_recovery():
+    from test_codex_feedback import reply, screen
+
+    async def turn(t):
+        n = len(requests(t, "turn/start"))
+        reply(t, 'done "ok"', "U" if n == 1 else f"U{n}")
+
+    async def consume(p):
+        p.effort = "auto"
+        planner = p.for_task()
+        for i in range(3):
+            planner.set_recovery(i == 1)
+            frame = screen(hold_generation=i // 2)
+            assert [line async for line in planner.stream(MSGS, images=[frame])]
+        await planner.aclose()
+
+    _, t = run_memory(turn, consume)
+    turns = requests(t, "turn/start")
+    assert [turn["threadId"] for turn in turns] == ["T", "T", "T2"]
+    assert [turn["effort"] for turn in turns] == ["low", "medium", "low"]

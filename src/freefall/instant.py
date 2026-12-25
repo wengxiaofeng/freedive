@@ -1,4 +1,4 @@
-"""Instant commands: a small English grammar matched before any model call.
+"""Instant commands: exact local phrases matched before any planner call.
 
     open <app or folder>       -> open "<name>"
     scroll up|down [N]         -> scroll X Y 0 DY   (N notches of 3 lines, default 3)
@@ -35,7 +35,7 @@ from dataclasses import dataclass
 
 from .act.keys import parse_combo
 from .platforms import resolve_platform
-from .commands import MAX_TYPE_CHARS, quote
+from .commands import MAX_ACT_LINES, MAX_TYPE_CHARS, quote
 from .commands import MAX_OPEN_CHARS as MAX_LINK_CHARS
 from .open_links import instant_link, link_error
 
@@ -167,7 +167,7 @@ class InstantError(ValueError):
 
 @dataclass(frozen=True)
 class Intent:
-    kind: str  # open | scroll | press | click | type | repeat
+    kind: str  # open | scroll | press | arrows | click | type | repeat
     text: str = ""  # open: the name; type: the text
     keys: tuple[str, ...] = ()
     dx: int = 0
@@ -176,6 +176,7 @@ class Intent:
     count: int = 1
     scale: float = 1.0  # repeat: 1 = again, 0.5 = a little more
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
+    menu_action: str = ""  # inferred by Freefall, distinct from an explicit request to press keys
 
 
 def _quoted(s: str) -> str | None:
@@ -184,6 +185,202 @@ def _quoted(s: str) -> str | None:
         return s[1:-1]
     if len(s) >= 2 and s[0] == "“" and s[-1] == "”":
         return s[1:-1]
+    return None
+
+
+# Chinese ASR frequently inserts spaces between the verb, direction and
+# number. Never apply whitespace or width normalisation to literal input.
+_ZH_POLITE = re.compile(r"^(?:(?:麻烦你|麻烦|劳驾|请你|请)[，, ]*)?(?:帮我|帮忙|给我)?[，, ]*")
+_ZH_NUMBER = {
+    **{ch: i for i, ch in enumerate("零一二三四五六七八九")},
+    "两": 2,
+    "十": 10,
+    "二十": 20,
+    "三十": 30,
+    **{
+        prefix + ch: base + i
+        for prefix, base in (("十", 10), ("二十", 20))
+        for i, ch in enumerate("一二三四五六七八九", 1)
+    },
+}
+_ZH_SCROLL = re.compile(
+    r"(?:再)?(?:(?:向|往)?([上下])(滚动|滚|滑动|滑|划|翻动|翻)?|(?:滚动|滑动|翻)([上下]))"
+    r"([一二两三四五六七八九十半]{1,3}|[0-9]{1,2})?(页|屏|下|次|格|行|点点?|些)?"
+)
+_ZH_SHORTCUTS = {
+    "查找": "find",
+    "页内查找": "find",
+    "页面内查找": "find",
+    "打开查找栏": "find",
+    "后退": "back",
+    "返回上一页": "back",
+    "前进": "go forward",
+    "刷新": "refresh",
+    "刷新页面": "refresh",
+    "重新加载": "refresh",
+    "重新加载页面": "refresh",
+    "新建标签页": "new tab",
+    "打开新标签页": "new tab",
+    "新开标签页": "new tab",
+    "新建标签": "new tab",
+    "撤销": "undo",
+    "撤销上一步": "undo",
+    "放大": "zoom in",
+    "缩小": "zoom out",
+    "放大页面": "zoom in",
+    "缩小页面": "zoom out",
+    "再来一次": "again",
+    "再来一下": "again",
+    "再滚一次": "again",
+    "继续滚动": "again",
+    "再多一点": "a little more",
+    "再来一点": "a little more",
+    "再滚一点": "a little more",
+}
+_ZH_KEYS = {
+    "回车": "return",
+    "回车键": "return",
+    "空格": "space",
+    "空格键": "space",
+    "退出键": "escape",
+    "退格键": "backspace",
+    "制表键": "tab",
+    "上方向键": "up",
+    "下方向键": "down",
+    "左方向键": "left",
+    "右方向键": "right",
+}
+_ZH_OPEN_ALIASES = {
+    "桌面": "Desktop",
+    "文稿": "Documents",
+    "下载": "Downloads",
+    "下载文件夹": "Downloads",
+    "谷歌浏览器": "Google Chrome",
+    "火狐浏览器": "Firefox",
+    "火狐": "Firefox",
+    "苹果浏览器": "Safari",
+    "Safari浏览器": "Safari",
+}
+_ZH_APPS = frozenset(
+    {
+        "备忘录",
+        "计算器",
+        "日历",
+        "邮件",
+        "提醒事项",
+        "访达",
+        "设置",
+        "系统设置",
+        "相册",
+        "照片",
+        "预览",
+        "地图",
+        "时钟",
+        "通讯录",
+        "音乐",
+        "文本编辑",
+        "微信",
+        "飞书",
+        "钉钉",
+        "文件",
+        "记事本",
+        "文件资源管理器",
+    }
+)
+
+
+def _chinese(request: str, last_scroll, now, platform, app) -> Intent | None:
+    if not request.isprintable():
+        return None
+    s = _ZH_POLITE.sub("", request, count=1).rstrip("。！!. ").strip()
+    # Text must be delimited. Never turn a request to compose something
+    # ("输入回复并发送") or a negated request into a literal keystroke.
+    if typing := re.fullmatch(r"(?:输入|键入)\s*[:：]?\s*(.+)", s):
+        literal = typing[1]
+        if (literal[0], literal[-1]) not in (('"', '"'), ("“", "”"), ("「", "」")):
+            return None
+        body = literal[1:-1]
+        if not body.strip() or len(body) > MAX_TYPE_CHARS or literal[0] in body or literal[-1] in body:
+            return None
+        return Intent("type", text=body)
+    if len(s) > 100:
+        return None
+    s = re.sub(r"(?:一下)?(?:吧|，谢谢|谢谢)$", "", s).strip()
+    compact = unicodedata.normalize("NFKC", s).replace(" ", "")
+    if compact.endswith("一下") and compact[:-2] in _ZH_SHORTCUTS:
+        compact = compact[:-2]
+    if command := _ZH_SHORTCUTS.get(compact):
+        return match(command, last_scroll=last_scroll, now=now, platform=platform, app=app)
+    if compact in ("再翻一页", "再来一页"):
+        previous = match("again", last_scroll=last_scroll, now=now)
+        if previous and previous.dy:
+            return Intent("scroll", pages=-1 if previous.dy < 0 else 1)
+        return None
+    if tab := re.fullmatch(r"(?:切换到?|切到|转到)?(上|下)一?个?(?:标签页?|选项卡)", compact):
+        return match("next tab" if tab[1] == "下" else "previous tab", platform=platform)
+    if click := re.fullmatch(r"(单击|点击|点一下|双击|右击|右键点击|右键单击)(?:这里|此处|这里一下)?", compact):
+        if click[1] == "双击":
+            return Intent("click", count=2)
+        return Intent("click", button="right" if click[1].startswith("右") else "left")
+    if key := re.fullmatch(r"(?:按下|按一下|按)\s*(.{1,48})", s):
+        chord = key[1].strip().replace("＋", "+")
+        chord = _ZH_KEYS.get(chord, chord)
+        if re.fullmatch(r"[A-Za-z0-9⌘⌥⇧⌃+ =\[\]-]+", chord):
+            return match("press " + chord, platform=platform)
+        return None
+    if opened := re.fullmatch(r"(?:打开|启动)\s*(.{1,60})", s):
+        name = opened[1].strip()
+        if name in _ZH_OPEN_ALIASES:
+            return Intent("open", text=_ZH_OPEN_ALIASES[name])
+        if name in _ZH_APPS:
+            return Intent("open", text=name)
+        if name.isascii() and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9 .+_-]*", name):
+            return match("open " + name, platform=platform, app=app)
+        return None
+    if not (m := _ZH_SCROLL.fullmatch(compact)):
+        return None
+    direction, verb, other, number, unit = m.groups()
+    sign = -1 if (direction or other) == "上" else 1
+    if not verb and not other and not compact.startswith(("往", "向", "再往", "再向")) and unit not in ("页", "屏"):
+        return None
+    if unit in ("点", "点点", "些"):
+        return Intent("scroll", dy=sign * NOTCH_PX) if number in (None, "一") else None
+    if number == "半":
+        return Intent("scroll", pages=sign * 0.5) if unit in ("页", "屏") else None
+    amount = (int(number) if number.isdecimal() else _ZH_NUMBER.get(number, 0)) if number else None
+    if unit in ("页", "屏") or (verb in ("翻", "翻动") and not unit):
+        if amount is not None and not 1 <= amount <= MAX_PAGES:
+            return None
+        return Intent("scroll", pages=sign * (amount or 1))
+    if amount is not None and not 1 <= amount <= MAX_NOTCHES:
+        return None
+    return Intent("scroll", dy=sign * (amount or DEFAULT_NOTCHES) * (40 if unit == "行" else NOTCH_PX))
+
+
+_ARROWS = {"上": "up", "下": "down", "左": "left", "右": "right"}
+
+
+def _arrows(text: str) -> Intent | None:
+    """Only literal, ordered direction keys. No chords, targets or conditions."""
+    if "\r" in text:
+        return None
+    m = re.fullmatch(
+        r"press\s+((?:up|down|left|right)(?:\s*,\s*(?:up|down|left|right))*)(?:\s+([1-9]\d?)\s+times)?[.!]?",
+        text,
+        re.I | re.ASCII,
+    )
+    if m:
+        keys = tuple(k.strip().lower() for k in m[1].split(","))
+    else:
+        m = re.fullmatch(
+            r"(?:依次)?按(?:下方向键|方向键)\s*([上下左右](?:[、，,]?[上下左右])*)(?:重复([1-9]\d?)次)?[。！]?", text
+        )
+        if not m:
+            return None
+        keys = tuple(_ARROWS[k] for k in m[1] if k in _ARROWS)
+    count = int(m[2] or 1)
+    if 2 <= len(keys) * count <= MAX_ACT_LINES:
+        return Intent("arrows", keys=keys, count=count)
     return None
 
 
@@ -211,6 +408,10 @@ def match(
     request = _POLITE.sub("", text.strip())
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
+    if arrows := _arrows(request):
+        return arrows
+    if request and "\u4e00" <= request[0] <= "\u9fff":
+        return _chinese(request, last_scroll, now, platform, app)
     if match_open := re.fullmatch(r"open\s+(.+)", request, re.I):
         rest = match_open[1]
         quoted = _quoted(rest)
@@ -259,7 +460,7 @@ def match(
                 # Not here, and not as anything else either: "open the find
                 # bar" must not become `open "find bar"`.
                 return None
-            return Intent("press", keys=_shortcut_keys(m.lastgroup, platform))
+            return Intent("press", keys=_shortcut_keys(m.lastgroup, platform), menu_action=m.lastgroup)
 
     if verb == "type" and rest:
         q = _quoted(rest)
@@ -330,12 +531,14 @@ def match(
     m = _TAB.match(low)
     if m:
         keys = ("control", "tab") if m.group(1) == "next" else ("control", "shift", "tab")
-        return Intent("press", keys=keys)
+        return Intent("press", keys=keys, menu_action="next_tab" if m.group(1) == "next" else "previous_tab")
 
     m = _ZOOM.match(low)
     if m:
         shortcut = "cmd" if resolve_platform(platform) == "macos" else "control"  # ctrl on Windows and Linux
-        return Intent("press", keys=(shortcut, "=") if m.group(1) == "in" else (shortcut, "-"))
+        return Intent(
+            "press", keys=(shortcut, "=") if m.group(1) == "in" else (shortcut, "-"), menu_action="zoom_" + m.group(1)
+        )
 
     if verb == "press" and rest:
         chord = re.sub(r"^(the\s+)", "", rest, flags=re.I)
@@ -363,6 +566,13 @@ def match(
         if 0 <= now - t <= REPEAT_WINDOW_S and (dx or dy):
             return Intent("repeat", dx=dx, dy=dy, scale=0.5 if m.group(2) else 1.0)
     return None
+
+
+def title(text: str, intent: Intent) -> str:
+    """A task title is saved verbatim. Never persist the content of dictation."""
+    if intent.kind == "type" and re.match(r"[\u4e00-\u9fff]", _POLITE.sub("", text.strip())):
+        return f"已请求输入 {len(intent.text)} 个字符"
+    return text
 
 
 def _scaled(v: int, k: float) -> int:
@@ -395,6 +605,8 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         return [f"scroll {x} {y} {_scaled(intent.dx, intent.scale)} {_scaled(intent.dy, intent.scale)}"]
     if k == "press":
         return ["press " + "+".join(intent.keys)]
+    if k == "arrows":
+        return ["press " + key for key in intent.keys * intent.count]
     if k == "type":
         return ["type " + quote(intent.text)]
     if k == "open":

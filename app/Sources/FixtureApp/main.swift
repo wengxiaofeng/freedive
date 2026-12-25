@@ -165,6 +165,21 @@ struct FixtureView: View {
     }
 }
 
+/// A click receiver for the opt-in cross-process test. Only callbacks that
+/// reach the view count. A posted event alone does not count as a click.
+final class ClickReceiver: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { record("down", event) }
+    override func mouseUp(with event: NSEvent) { record("up", event) }
+    override func rightMouseDown(with event: NSEvent) { record("right-down", event) }
+    override func rightMouseUp(with event: NSEvent) { record("right-up", event) }
+    @objc func pressed() { FileHandle.standardOutput.write(Data("button\n".utf8)) }
+    func record(_ kind: String, _ event: NSEvent) {
+        let point = event.locationInWindow
+        FileHandle.standardOutput.write(Data("\(kind) \(Int(point.x)) \(Int(point.y)) \(event.clickCount)\n".utf8))
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = FixtureModel()
     var window: NSWindow?
@@ -188,6 +203,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if ProcessInfo.processInfo.environment["FIXTURE_SCENARIO"] == "pid-click" {
+            let w = NSWindow(contentRect: NSRect(x: 117, y: 151, width: 196, height: 128),
+                             styleMask: [.borderless], backing: .buffered, defer: false)
+            w.isReleasedWhenClosed = false
+            w.animationBehavior = .none
+            let receiver = ClickReceiver()
+            let button = NSButton(title: "Test", target: receiver, action: #selector(ClickReceiver.pressed))
+            button.frame = NSRect(x: 102, y: 23, width: 80, height: 32)
+            receiver.addSubview(button)
+            w.contentView = receiver
+            w.order(.below, relativeTo: 0)
+            window = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { NSApp.terminate(nil) }
+            return
+        }
         installMenu()
         startEventLog()
         let w = NSWindow(

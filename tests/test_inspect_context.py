@@ -24,8 +24,16 @@ def test_inspect_numbers_crops_after_the_actual_screen_frames(screens):
     brain, _ = guide_brain(["inspect 96 64 80 70\ninspect 4 5 10 8\n", 'say "OK"\n'])
     brain.cfg.frames_per_turn = 3
     frame = brain.ring.newest()
-    for i in range(1, screens):
-        brain.ring.push(Frame(frame.jpeg, frame.width, frame.height, 0.1 + i))
+    original = brain.provider.stream
+
+    async def during_task(*args, **kwargs):
+        if not brain.provider.calls:
+            for i in range(1, screens):
+                brain.ring.push(Frame(frame.jpeg, frame.width, frame.height, 0.1 + i))
+        async for part in original(*args, **kwargs):
+            yield part
+
+    brain.provider.stream = during_task
     asyncio.run(brain.run("Explain the fields"))
 
     call = brain.provider.calls[1]
@@ -71,11 +79,13 @@ def test_unreadable_reply_retries_with_zooms_only_on_the_same_frame(change_on_ca
     brain, _ = guide_brain([])
     brain.cfg.frames_per_turn = 2
     first = brain.ring.newest()
-    brain.ring.push(Frame(first.jpeg, first.width, first.height, first.t + 1))
     requests = []
 
     async def stream(messages, *, images, **kwargs):
         requests.append((list(images), messages[-1].content))
+        if len(requests) == 1 and change_on_call is not None:
+            # Multi-frame context is scoped to the run, not idle capture.
+            brain.ring.push(Frame(first.jpeg, first.width, first.height, first.t + 1))
         if len(requests) == change_on_call:
             # A fresh frame can have the same timestamp as the one it replaces.
             old = brain.ring.newest()
@@ -93,12 +103,12 @@ def test_unreadable_reply_retries_with_zooms_only_on_the_same_frame(change_on_ca
     assert len(requests) == 3
     original, _ = requests[1]
     retried, context = requests[2]
-    assert len(original) == 4
+    assert len(original) == (3 if change_on_call is None else 4)
     assert "could not be read by the model server" in context
     if change_on_call is not None:
         assert retried == brain.ring.latest(2)
         assert "shows inspect" not in context
     else:
         assert retried == original
-        assert context.count("Image 3 shows inspect (96, 64, 128, 96)") == 1
-        assert context.count("Image 4 shows inspect (4, 5, 14, 13)") == 1
+        assert context.count("Image 2 shows inspect (96, 64, 128, 96)") == 1
+        assert context.count("Image 3 shows inspect (4, 5, 14, 13)") == 1

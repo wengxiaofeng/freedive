@@ -483,6 +483,43 @@ def test_dry_run_scroll_does_not_wait_for_the_screen(monkeypatch):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize(
+    "request_text,line,color,captured,verified",
+    [
+        ("点击这里", "click 20 20", "white", 2, False),  # same picture
+        ("double click", "double 20 20", None, None, False),  # no more frames
+        ("right click", "click 20 20 right", "gray", 0.9, False),  # late pre-click frame
+        ("双击这里", "double 20 20", "gray", 2, True),
+    ],
+)
+def test_background_pointer_click_needs_a_response_and_never_repeats(
+    monkeypatch, request_text, line, color, captured, verified
+):
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("background") as (ws, s):
+            s.cfg.app_response_timeout_s = 0.3
+            await send(ws, "input.text.append", text=request_text, pointer=dict(x=110, y=60))
+            command = (await until(ws, "computer.commands"))["cmds"][0]
+            assert command["line"] == line
+            receipt = dict(cmd_id=command["cmd_id"], at=1, ok=True, observed={"via": "pid-events"})
+            await send(ws, "computer.command.results", results=[receipt])
+            if color:
+                await ws.send(frame(seq=18, color=color, ts=3))
+                await send(ws, "media.frame.meta", seq=18, display=7, captured=captured)
+            if not verified:
+                message = (await until(ws, "error", code="unverified"))["message"]
+                assert "未能确认" in message or "No visible response confirmed" in message
+            update = await until(ws, "task.updated", title=request_text, state="done" if verified else "stopped")
+            await asyncio.wait_for(s.job, 1)
+            assert [raw for _, _, raw in s.acted] == [line]
+            if not verified:
+                assert message in update["notes"]
+
+    asyncio.run(run())
+
+
 def test_again_repeats_the_last_scroll_and_click_uses_the_pointer(monkeypatch):
     NoNetwork(monkeypatch)
 

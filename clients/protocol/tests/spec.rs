@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use freefall_protocol::brain::*;
-use freefall_protocol::{BRAIN_TO_CLIENT, CLIENT_TO_BRAIN};
+use freefall_protocol::{AxQuery, BRAIN_TO_CLIENT, BrainEvent, CAPABILITIES, CLIENT_TO_BRAIN, ErrorEvent, WireCommand};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -164,6 +164,8 @@ fn client_payloads_round_trip_with_every_field() {
     check::<SessionCreate>(&s, "SessionCreate");
     check::<Display>(&s, "Display");
     check::<InputTextAppend>(&s, "InputTextAppend");
+    check::<InputAudioEnd>(&s, "InputAudioEnd");
+    check::<Point>(&s, "Pointer");
     check::<Empty>(&s, "Empty");
     check::<CommandResults>(&s, "CommandResults");
     check::<CommandResult>(&s, "CommandResult");
@@ -187,12 +189,111 @@ fn client_payloads_round_trip_with_every_field() {
 #[test]
 fn brain_payloads_round_trip_with_every_field() {
     let s = spec();
+    check::<ErrorEvent>(&s, "Error");
     check::<SafetyEvent>(&s, "SafetyEvent");
     check::<ClockReport>(&s, "ClockReport");
     check::<InkDraw>(&s, "InkDraw");
     check::<LiveState>(&s, "LiveState");
     check::<LiveTranscript>(&s, "LiveTranscript");
     check::<LiveActivity>(&s, "LiveActivity");
+}
+
+#[test]
+fn tab_fields_round_trip_but_unsupported_clients_never_dispatch_them() {
+    let id = "ax_8a756efa161b4728975a8f6adb316180";
+    let query = json!({"query_id": id, "tab_label": "Inbox", "frame_seq": 19});
+    let bound = json!({"query_id": id, "tab_label": "字节圈", "frame_seq": 19, "app": "飞书", "open_cmd_id": "3"});
+    let cmd = json!({"cmd_id": "4", "line": "click 58 95", "mode": "background", "frame_seq": 19, "tab_query_id": id});
+    roundtrip::<AxQuery>("AXQuery", &query);
+    roundtrip::<AxQuery>("AXQuery", &bound);
+    let bare: AxQuery = serde_json::from_value(query.clone()).unwrap();
+    assert_eq!(serde_json::to_value(bare).unwrap(), query);
+    roundtrip::<WireCommand>("WireCommand", &cmd);
+    assert!(!CAPABILITIES.contains(&"ax.tab"));
+    assert!(!CAPABILITIES.contains(&"ax.tab.open"));
+    let plain = json!({"type": "ax.query", "data": {"query_id": "ax_1", "app": "飞书"}});
+    assert!(matches!(
+        BrainEvent::parse(&plain.to_string()),
+        Ok(BrainEvent::AxQuery(_))
+    ));
+    for (kind, data) in [
+        ("ax.query", query),
+        ("ax.query", bound),
+        ("ax.query", json!({"query_id": id, "open_cmd_id": "3"})),
+        ("ax.query", json!({"query_id": id, "app": "飞书", "open_cmd_id": null})),
+        ("computer.commands", json!({"cmds": [cmd]})),
+        (
+            "computer.commands",
+            json!({"cmds": [{"cmd_id": "5", "line": "click 1 2", "tab_query_id": null}]}),
+        ),
+    ] {
+        let env = json!({"type": kind, "data": data});
+        assert!(matches!(BrainEvent::parse(&env.to_string()), Ok(BrainEvent::Other(_))));
+    }
+    let bad = json!({"query_id": id, "tab_status": "unknown", "elements": []});
+    assert!(ClientEvent::decode("ax.result", bad).is_err());
+}
+
+#[test]
+fn unsupported_shortcut_queries_never_trigger_app_reads() {
+    assert!(!CAPABILITIES.contains(&"ax.shortcuts"));
+    let query = json!({"query_id": "ax_3", "shortcuts": true, "frame_seq": 23});
+    roundtrip::<AxQuery>("AXQuery", &query);
+    for data in [
+        query,
+        json!({"query_id": "ax_3", "shortcuts": true}),
+        json!({"query_id": "ax_3", "shortcuts": false}),
+        json!({"query_id": "ax_3", "shortcuts": null, "app": "FixtureApp"}),
+    ] {
+        let env = json!({"type": "ax.query", "data": data});
+        assert!(matches!(BrainEvent::parse(&env.to_string()), Ok(BrainEvent::Other(_))));
+    }
+    for shortcuts in [Value::Null, json!({"cmd+s": ""}), json!({"cmd+s": "a\nb"})] {
+        let result = json!({"query_id": "ax_3", "elements": [], "shortcuts": shortcuts});
+        assert!(ClientEvent::decode("ax.result", result).is_err());
+    }
+}
+
+#[test]
+fn unsupported_shortcut_titles_never_become_unchecked_keypresses() {
+    assert!(!CAPABILITIES.contains(&"ax.shortcut"));
+    let cmd = json!({"cmd_id": "8", "line": "press cmd+s", "mode": "drive", "frame_seq": 23});
+    let event = |cmds: Value| {
+        BrainEvent::parse(&json!({"type": "computer.commands", "data": {"cmds": cmds}}).to_string()).unwrap()
+    };
+    assert!(matches!(event(json!([cmd])), BrainEvent::Commands(_)));
+    let mut bound = cmd.clone();
+    bound["shortcut_title"] = json!("存储…");
+    roundtrip::<WireCommand>("WireCommand", &bound);
+    assert!(matches!(event(json!([bound])), BrainEvent::Other(_)));
+    for title in [Value::Null, json!(""), json!(" Save"), json!("a\nb"), json!("文".repeat(101))] {
+        bound["shortcut_title"] = title;
+        assert!(serde_json::from_value::<WireCommand>(bound.clone()).is_err());
+        assert!(matches!(event(json!([cmd, bound])), BrainEvent::Other(_)));
+    }
+}
+
+#[test]
+fn unsupported_browser_bindings_never_become_plain_keys_or_opens() {
+    assert!(!CAPABILITIES.contains(&"browser.navigate"));
+    let cmd = json!({"cmd_id": "6", "line": "press cmd+r", "mode": "background", "frame_seq": 22});
+    let event = |cmds: Value| {
+        BrainEvent::parse(&json!({"type": "computer.commands", "data": {"cmds": cmds}}).to_string()).unwrap()
+    };
+    assert!(matches!(event(json!([cmd])), BrainEvent::Commands(_)));
+    let examples = spec()["$defs"]["Commands"]["examples"].clone();
+    for batch in examples.as_array().unwrap() {
+        let bound = &batch["cmds"][0];
+        if bound.get("browser").is_some() {
+            roundtrip::<WireCommand>("WireCommand", bound);
+            assert!(matches!(event(json!([bound])), BrainEvent::Other(_)));
+        }
+    }
+    for binding in [Value::Null, json!({}), json!("chrome"), json!({"name": "chrome"})] {
+        let mut malformed = cmd.clone();
+        malformed["browser"] = binding;
+        assert!(matches!(event(json!([cmd, malformed])), BrainEvent::Other(_)));
+    }
 }
 
 #[test]

@@ -417,6 +417,13 @@ def test_a_repeated_line_is_skipped_but_the_rest_of_the_turn_runs():
 
 
 def _screen_moves_after_each_action(brain):
+    from PIL import Image
+    from freefall.capture.gate import encode_jpeg
+
+    # A real JPEG with a changing indicator away from the strokes. An
+    # undecodable desktop must now fail closed before the next drag.
+    image = Image.new("RGB", (1280, 831), "white")
+    brain.ring.newest().jpeg = encode_jpeg(image)
     run = brain.executor.execute
 
     async def execute(cmd, frame):
@@ -424,9 +431,8 @@ def _screen_moves_after_each_action(brain):
         # The screen moved: a new, changed frame arrives after each action. It
         # reuses the last frame's time, as a coarse clock (Windows) can: the
         # guard must not depend on timestamps to see the change.
-        brain.ring.push(
-            Frame(b"\xff\xd8moved" + bytes([brain.ring.seq]), 1280, 831, brain.ring.newest().t, display=DISPLAY)
-        )
+        image.paste("black" if brain.ring.seq % 2 else "white", (1200, 10, 1270, 90))
+        brain.ring.push(Frame(encode_jpeg(image), 1280, 831, brain.ring.newest().t, display=DISPLAY))
         return res
 
     brain.executor.execute = execute

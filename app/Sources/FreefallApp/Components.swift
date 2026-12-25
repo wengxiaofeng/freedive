@@ -93,6 +93,10 @@ struct StepGlyph: View {
             case .done:
                 Circle().fill(P.canopySoft)
                 Image(systemName: "checkmark").font(.system(size: 7.5, weight: .bold)).foregroundStyle(P.canopy)
+            case .sent:
+                Circle().fill(P.sky.opacity(0.12))
+                Image(systemName: "cursorarrow.click").font(.system(size: 9, weight: .medium)).foregroundStyle(P.sky)
+                    .help("The input request was sent. Check the result before trying again.")
             case .active:
                 Circle().fill(P.canopySoft)
                 Circle().fill(P.canopy).frame(width: 6, height: 6)

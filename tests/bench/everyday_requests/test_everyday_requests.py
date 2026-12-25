@@ -52,19 +52,32 @@ DRAIN_S = 2.0
 
 
 class StubModel:
-    """Writes the case's lines, one string per turn; past the end, done."""
+    """Write the case's lines, checking the resulting screen before done."""
 
     name = "fake:everyday"
     timing = None
+    supports_images = True
 
-    def __init__(self, turns):
-        self.turns = list(turns)
+    def __init__(self, case: Case, mac: FakeMac):
+        self.case = case
+        self.mac = mac
         self.calls = 0
 
-    async def stream(self, *args, **kwargs):
+    async def stream(self, messages, *, images, **kwargs):
         i = self.calls
         self.calls += 1
-        yield self.turns[i] if i < len(self.turns) else 'done "nothing more to do"\n'
+        reply = self.case.model[i]
+        if reply.startswith("done "):
+            # FakeMac renders state hashes. Check both the new frame sent to
+            # this turn and the simulated app state behind that frame.
+            mac = self.mac
+            assert images[-1].seq > 1 and images[-1].jpeg == mac.jpeg()
+            assert {
+                "open-calculator-and-add": "Calculator" in mac.running and mac.calc_display == "4",
+                "open-safari-and-mail": {"Safari", "Mail"} <= mac.running,
+                "switch-to-safari": "Safari" in mac.running and mac.key_app == "Safari",
+            }[self.case.id]
+        yield reply
 
 
 async def _send(ws, kind, **data):
@@ -73,10 +86,10 @@ async def _send(ws, kind, **data):
 
 async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[FakeMac, Outcome]:
     as_brain_host(monkeypatch, "macos")
-    model = StubModel(case.model)
+    mac = FakeMac(front=case.front, running=set(case.running), page_scrolls=case.page_scrolls)
+    model = StubModel(case, mac)
     monkeypatch.setattr("freefall.server.session.get_provider", lambda *a, **k: model)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")  # never used: the stub plans
-    mac = FakeMac(front=case.front, running=set(case.running), page_scrolls=case.page_scrolls)
     config = Config(provider="openai:gpt-6-luna", decider="local", stt="fake:search", app_response_timeout_s=0.4)
     hub = Hub(config, owner_token=APP_OWNER_TOKEN)
     t0 = time.monotonic()
@@ -168,6 +181,7 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
             except TimeoutError:
                 raise AssertionError(f"{case.id} did not finish in {timeout} s; events {seen[-30:]}") from None
             await asyncio.wait_for(s.job, 1)
+    assert model.calls == len(case.model)
     return mac, Outcome(state=state, errors=tuple(errors), model_turns=model.calls, confirmations=tuple(asked))
 
 

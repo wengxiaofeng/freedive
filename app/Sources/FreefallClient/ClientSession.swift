@@ -74,6 +74,8 @@ public struct SessionConfig {
     /// on by default). Full-screen capture only: Private mode frames never
     /// hold the drawing layer.
     public var drawingsVisible = true
+    /// Only clients with an ephemeral preview and explicit approval UI opt in.
+    public var reviewFollowups = false
     public init() {}
 }
 
@@ -98,6 +100,7 @@ public struct SessionEvents {
     public var disconnected: (String) -> Void = { _ in }
     public var label: (LabelUpdated) -> Void = { _ in }
     public var task: (TaskUpdated) -> Void = { _ in }
+    public var localTextWatch: (LocalTextWatchStatus) -> Void = { _ in }
     public var clock: (ClockReport) -> Void = { _ in }
     public var say: (String) -> Void = { _ in }
     public var error: (ErrorEvent) -> Void = { _ in }
@@ -107,6 +110,8 @@ public struct SessionEvents {
     public var liveState: (LiveState) -> Void = { _ in }
     public var liveTranscript: (LiveTranscript) -> Void = { _ in }
     public var liveActivity: (LiveActivity) -> Void = { _ in }
+    /// A Stop or disconnect cancels a held push to talk without submitting it.
+    public var cancelTalk: () -> Void = {}
     public var axQuery: (AXQuery, Int, Double) -> Void = { _, _, _ in }  // (query, elements, ms)
     /// A point or ink line was shown on the overlay.
     public var guide: (GuideMark) -> Void = { _ in }
@@ -122,7 +127,7 @@ public final class ClientSession {
     public var confirmCountdown: Double
     /// Live voice playback, copied from `config` so turning spoken replies off
     /// in Settings silences the session that is already open.
-    public var speakLive: Bool { didSet { if oldValue, !speakLive { voice.flush() } } }
+    public var speakLive: Bool { didSet { if oldValue, !speakLive { voice?.flush() } } }
     public var events = SessionEvents()
     public let clock = SessionClock()
     public let executor: Executor
@@ -134,19 +139,60 @@ public final class ClientSession {
     /// `close()` ran. Unlike `stopped`, which the user's Stop and Escape set
     /// too, it never clears.
     private(set) var closed = false
-    private var planning = false
+    private var codexPlanner = false
+    private var planning = false {
+        didSet { if oldValue != planning { refreshCaptureRate() } }
+    }
+    private var watching = false {
+        didSet { if oldValue != watching { refreshCaptureRate() } }
+    }
+    private var activeTaskID: String? {
+        didSet {
+            if oldValue != activeTaskID {
+                shortcutHints = MenuShortcut.Cache()
+                pointerAnchor = nil
+                cancelTab()
+                invalidateSpeech()
+            }
+        }
+    }
+    private var expectedTaskID: String? { codexPlanner && live == nil ? activeTaskID ?? "" : nil }
+    private var fastCapture: Bool { live == nil && (watching || (codexPlanner && planning)) && !stopped }
+
+    private func refreshCaptureRate() {
+        capturer?.setCodexPlanning(fastCapture)
+    }
     private var takeoverPending = false
     var acceptsTakeover: Bool {
         config.interruptsOnInput && !takeoverPending && !stopped &&
             (planning || busy || !executor.held.isEmpty)
     }
-    var capturer: ScreenCapturer?
+    var capturer: ScreenCapturer? {
+        didSet {
+            if oldValue !== capturer {
+                shortcutHints = MenuShortcut.Cache()
+                oldValue?.inputGate.stop()
+            }
+        }
+    }
     var tap: UserInputTap?
     /// Replaced in tests, so no real input tap is needed.
     var makeTap: (SessionClock) -> UserInputTap = { UserInputTap(clock: $0) }
-    var history: FrameHistory
+    private let historyLock = NSLock()
+    private var history: FrameHistory
     var frames: [UInt32: Mapping] = [:]
     var latest: Mapping?
+    /// A hold has no coordinates on the wire. Bind it to the last
+    /// successful pointer destination on this backend, never a guessed
+    /// location from the current display or another mode.
+    struct PointerAnchor {
+        let backend: ObjectIdentifier
+        let seq: UInt32
+        let x: Int
+        let y: Int
+        let global: CGPoint
+    }
+    private var pointerAnchor: PointerAnchor?
     /// Runs dry-run commands. Internal so tests can read what it recorded.
     let simulation = Executor(mode: .dryRun)
     /// Changes on every stop. A command checks it on the executor queue right
@@ -168,18 +214,29 @@ public final class ClientSession {
     }
 
     var queue: [WireCommand] = []
+    private var staleSpeechCommands = Set<String>()
     var inFlight: WireCommand?
     /// Input this session started and has not finished: a command queued or
     /// running, or a key or mouse button still held. Stop clears all of it.
     public var inputUnfinished: Bool { inFlight != nil || !queue.isEmpty || !executor.held.isEmpty }
     let work = DispatchQueue(label: "freefall.exec")
+    // Swap on the main queue. Only the serial work queue accesses the
+    // contents, so late replies cannot populate the next task's cache.
+    private var shortcutHints = MenuShortcut.Cache()
     let axWork = DispatchQueue(label: "freefall.ax")
+    private let tabLock = NSLock()
+    private var tabEpoch = UUID()
+    private var tabLaunch: NativeTabs.Launch?
+    private var switched: (tab: BrowserNavigation.Switched, speech: UInt64)?
+    private var pendingTab: (id: String, seq: UInt32, speech: UInt64, expires: Double, match: NativeTabs.Match, target: String?)?
     public private(set) var live: LiveState?
     /// Whether the app's microphone is capturing right now (push to talk
     /// held, or Live on). The app owns the microphone, so it answers; nil
     /// counts Live alone. Read on the main thread, where brain events land.
     public var microphoneOpen: (() -> Bool)?
-    lazy var voice = VoicePlayer()
+    /// Stopping an idle or text-only session must not initialize Core Audio.
+    private var voice: VoicePlayer?
+    var localTextWatch = LocalTextWatch()
     var lastState: ClientState?
     var lastFocus: (role: String, title: String, context: String)?
     var lastFocusAfter: String?  // the last command run when `lastFocus` was read
@@ -267,6 +324,12 @@ public final class ClientSession {
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = Freefall.capabilities
+        if config.mode == .background || config.mode == .drive {
+            c.append("ax.shortcut")
+            if config.captureEnabled && !config.blankFrames { c.append("ax.shortcuts") }
+        }
+        if supportsTabs { c += ["ax.tab", "ax.tab.open", "browser.navigate"] }
+        if config.reviewFollowups { c.append("watch.review") }
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -282,7 +345,8 @@ public final class ClientSession {
         connection.onEvent = { [weak self] in self?.handle($0) }
         connection.onMedia = { [weak self] m in
             guard let self, self.mayTalk, m.kind == .voice, self.speakLive, !self.stopped else { return }
-            self.voice.play(m.payload)
+            if self.voice == nil { self.voice = VoicePlayer() }
+            self.voice?.play(m.payload)
         }
         connection.onClose = { [weak self] why in
             self?.events.disconnected(why)
@@ -393,6 +457,9 @@ public final class ClientSession {
             }
         }
         brainVerified = true
+        let vendor = c.provider?.prefix { $0 != ":" }.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        codexPlanner = vendor == "chatgpt" || vendor == "codex"
+        talkTaskID = expectedTaskID  // the talk keys may already be down during connection
         if config.captureEnabled {
             startCapture()
         } else if config.blankFrames {
@@ -408,22 +475,36 @@ public final class ClientSession {
     /// the numbering: the brain refuses a frame whose seq is not above the
     /// last one it has.
     func newCapturer() -> ScreenCapturer {
-        let c = ScreenCapturer(options: configCapture(), clock: clock) { [weak self] f in
+        let gate = CaptureInputGate()
+        let c = ScreenCapturer(options: configCapture(), clock: clock, inputGate: gate) { [weak self] f in
             DispatchQueue.main.async {
-                self?.noteScreenFrame()
-                self?.sendFrame(f)
+                guard let self, self.capturer?.inputGate === gate, !self.screensAsleep else { return }
+                self.noteScreenFrame()
+                self.sendFrame(f)
             }
         }
         c.seq = max(c.seq, lastFrameSeq)
+        if fastCapture { c.setCodexPlanning(true) }
         return c
     }
 
     func startCapture() {
         guard !sharingStoppedByUser else { return }  // the user stopped sharing: only a new session shares again
+        localTextWatch.cancel()
+        cancelTab()
         let c = newCapturer()
         c.onLog = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
-        c.onHold = { [weak self] why, since in
-            DispatchQueue.main.async { self?.heldFrames(why, since: since) }
+        c.onHold = { [weak self, weak c] why, since in
+            DispatchQueue.main.async {
+                guard let self, let c, self.capturer === c else { return }
+                self.heldFrames(why, since: since)
+            }
+        }
+        c.onSuppressed = { [weak self, weak c] in
+            DispatchQueue.main.async {
+                guard let self, let c, self.capturer === c else { return }
+                self.captureInterrupted()
+            }
         }
         c.onError = { [weak self] e in
             DispatchQueue.main.async {
@@ -459,8 +540,27 @@ public final class ClientSession {
     /// sets the next one's delay.
     var captureRestarts = 0
     var captureRestart: DispatchWorkItem?
+    private var displaySleeping = false
+    private var sessionLocked = false
     /// The displays sleep: a capture cannot start until they wake.
-    var screensAsleep = false
+    var screensAsleep = false {
+        didSet {
+            guard oldValue != screensAsleep else { return }
+            // A frame from the lock screen may finish encoding after wake.
+            capturer?.inputGate.interrupt(at: clock.now())
+            if screensAsleep { captureInterrupted() }
+        }
+    }
+
+    private func captureInterrupted() {
+        shortcutHints = MenuShortcut.Cache()
+        cancelTab()
+        pointerAnchor = nil
+        localTextWatch.cancel()
+        // An in-flight command may still be recording a key-down. Check
+        // held input on the serial queue, after that command has finished.
+        work.async { [executor] in executor.releaseAll() }
+    }
     var screenObservers: [NSObjectProtocol] = []
     var lockObservers: [NSObjectProtocol] = []
 
@@ -480,10 +580,13 @@ public final class ClientSession {
     /// sleep, lock or unlock do not start it again. Sharing again takes a
     /// reconnect.
     func captureStopped(_ source: ScreenCapturer, error: Error? = nil) {
+        guard capturer === source else { return }
         if let error, ScreenCapturer.stoppedByUser(error) {
             userStoppedSharing(source)
             return
         }
+        source.inputGate.stop()
+        captureInterrupted()
         guard restartsCapture(source), captureRestart == nil else { return }
         scheduleCaptureRestart(of: source, why: "capture: stopped by the system")
     }
@@ -556,10 +659,10 @@ public final class ClientSession {
         let ws = NSWorkspace.shared.notificationCenter
         screenObservers = [
             ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
-                DispatchQueue.main.async { self?.screensAsleep = true }
+                self?.screenState(displaySleeping: true)
             },
             ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
-                DispatchQueue.main.async { self?.screensWoke() }
+                self?.screenState(displaySleeping: false)
             },
         ]
         // Locking the Mac can stop capture without the displays sleeping
@@ -568,16 +671,30 @@ public final class ClientSession {
         let dc = DistributedNotificationCenter.default()
         lockObservers = [
             dc.addObserver(forName: Self.screenLocked, object: nil, queue: .main) { [weak self] _ in
-                DispatchQueue.main.async { self?.screensAsleep = true }
+                self?.screenState(locked: true)
             },
             dc.addObserver(forName: Self.screenUnlocked, object: nil, queue: .main) { [weak self] _ in
-                DispatchQueue.main.async { self?.screensWoke(why: "capture: the screen was unlocked") }
+                self?.screenState(locked: false)
             },
         ]
     }
 
     static let screenLocked = Notification.Name("com.apple.screenIsLocked")
     static let screenUnlocked = Notification.Name("com.apple.screenIsUnlocked")
+
+    /// Waking a monitor can just reveal the lock screen. Wait for both
+    /// independent conditions to clear before accepting new capture frames.
+    func screenState(displaySleeping: Bool? = nil, locked: Bool? = nil) {
+        if let displaySleeping { self.displaySleeping = displaySleeping }
+        if let locked { sessionLocked = locked }
+        if self.displaySleeping || sessionLocked {
+            screensAsleep = true
+        } else if locked == false {
+            screensWoke(why: "capture: the screen was unlocked")
+        } else {
+            screensWoke()
+        }
+    }
 
     /// The displays woke: a capture the system stopped, waiting or failed,
     /// starts again after a second, not after its next wait.
@@ -671,14 +788,25 @@ public final class ClientSession {
     /// `replay: true` (History's replay) asks the brain to start it as a
     /// model task: the title may be model text, so it is never remembered.
     public func sendText(_ text: String, replay: Bool = false) {
+        cancelTab()
+        localTextWatch.cancel()
+        if !replay && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // A typed correction supersedes an earlier on-device reply,
+            // including one whose fallback request is still in transit.
+            onDeviceTranscription?.cancel()
+            onDeviceTranscription = nil
+            talk.discardFallback()
+        }
         resumeInput()
-        send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
+        send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil,
+                                                       expectedTaskID: replay ? nil : expectedTaskID))
     }
 
-    public func sendAudio(_ chunk: Data, seq: UInt32) {
+    public func sendAudio(_ chunk: Data, seq: UInt32, pushToTalk: Bool = false) {
         guard mayTalk else { return }
-        talk.keep(chunk)
-        connection.send(media: MediaFrame(kind: .pcm16, ts: clock.now(), seq: seq, payload: chunk))
+        talk.forward(chunk, pushToTalk: pushToTalk) {
+            connection.send(media: MediaFrame(kind: .pcm16, ts: clock.now(), seq: seq, payload: chunk))
+        }
     }
 
     /// This push to talk's audio, kept on this Mac only for the on-device
@@ -688,16 +816,70 @@ public final class ClientSession {
         private let lock = NSLock()
         private var pcm = Data()
         private var keeping = false
+        private enum Phase { case idle, recording, interrupted }
+        private var phase = Phase.idle
+        private var recordingID: String?
+        private var paused = false
+        private var epoch: UInt64 = 0
 
-        func begin(keeping on: Bool) { lock.withLock { pcm = Data(); keeping = on } }
-        func end() { lock.withLock { keeping = false } }
-        func keep(_ chunk: Data) {
+        /// nil blocks new work; a changed epoch also rejects work that was
+        /// already on the executor queue when the talk key went down.
+        var inputEpoch: UInt64? { lock.withLock { paused ? nil : epoch } }
+
+        func begin(keeping on: Bool, pause: Bool = false) {
             lock.withLock {
-                if keeping, pcm.count + chunk.count <= SpeechFallback.maxBytes { pcm.append(chunk) }
+                pcm = Data()
+                recordingID = UUID().uuidString
+                keeping = on
+                paused = pause
+                if pause { epoch &+= 1 }
+                phase = .recording
             }
         }
-        /// The recording, emptied: used once.
-        func take() -> Data { lock.withLock { defer { pcm = Data() }; return pcm } }
+        func end() -> (id: String, interrupted: Bool)? {
+            lock.withLock {
+                guard phase != .idle, let id = recordingID else { return nil }
+                let interrupted = phase == .interrupted
+                keeping = false
+                paused = false
+                phase = .idle
+                if interrupted { recordingID = nil }
+                return (id, interrupted)
+            }
+        }
+        /// When the task changes under a held key, stop the microphone
+        /// chunks here. Release still sends the original recording's end
+        /// so the brain can drop its partial audio before the next press.
+        func invalidate() {
+            lock.withLock {
+                pcm = Data()
+                keeping = false
+                if phase == .idle { recordingID = nil }
+                else { phase = .interrupted }
+            }
+        }
+        func forward(_ chunk: Data, pushToTalk: Bool, send: () -> Void) {
+            lock.withLock {
+                guard phase != .interrupted, !pushToTalk || phase == .recording else { return }
+                if keeping, pcm.count + chunk.count <= SpeechFallback.maxBytes { pcm.append(chunk) }
+                send()  // ordered before end or Stop, even on the microphone's thread
+            }
+        }
+        /// A late error must never take a newer recording, even on the same task.
+        func take(for id: String?) -> Data? {
+            lock.withLock {
+                guard phase == .idle, id == nil || id == recordingID else { return nil }
+                defer { pcm = Data(); recordingID = nil }
+                return pcm
+            }
+        }
+        func discardFallback() {
+            lock.withLock {
+                guard phase == .idle else { return }  // do not interrupt a held talk key
+                pcm = Data()
+                recordingID = nil
+            }
+        }
         var copy: Data { lock.withLock { pcm } }
     }
 
@@ -705,22 +887,34 @@ public final class ClientSession {
     /// The kept recording (tests).
     var talkPCM: Data { talk.copy }
     var saidOnDeviceNotice = false
+    private(set) var onDeviceTranscription: Task<Void, Never>?
+    private var talkTaskID: String?
+
+    private func invalidateSpeech() {
+        onDeviceTranscription?.cancel()
+        onDeviceTranscription = nil
+        talk.invalidate()
+    }
 
     /// The brain could not transcribe this recording (`speech_fallback`):
     /// Apple's on-device speech tries the copy kept on this Mac. The text goes
     /// to the brain like a typed request; when nothing on this Mac can
     /// transcribe it, the brain's message (which says what to set up) shows.
-    func transcribeOnDevice(_ pcm: Data, after e: ErrorEvent) async {
+    @MainActor func transcribeOnDevice(_ pcm: Data, after e: ErrorEvent) async {
+        guard !Task.isCancelled else { return }
         let recognizer = config.onDeviceSpeech
         let locale = config.speechLocale
         let choice = await SpeechFallback.choose(brainAsked: e.speech_fallback == true, recognizer: recognizer,
                                                  locale: locale, hasAudio: !pcm.isEmpty)
         var text: String?
-        if choice == .appleOnDevice, let recognizer {
+        if !Task.isCancelled, choice == .appleOnDevice, let recognizer {
             text = try? await recognizer.transcribe(pcm, locale: locale)
         }
-        let heard = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        await MainActor.run { self.finishOnDevice(heard, after: e) }
+        // Apple's recognition callback can finish after cancellation or a
+        // newer recording. It must never resume a stopped task.
+        guard !Task.isCancelled, !closed, !stopped, live == nil else { return }
+        onDeviceTranscription = nil
+        finishOnDevice(text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", after: e)
     }
 
     func finishOnDevice(_ text: String, after e: ErrorEvent) {
@@ -736,22 +930,55 @@ public final class ClientSession {
             saidOnDeviceNotice = true
             overlay?.model.say(SpeechFallback.notice)
         }
-        resumeInput()
-        send(EventType.inputTextAppend, InputTextAppend(text: text, spoken: true))
+        send(EventType.inputTextAppend, InputTextAppend(text: text, spoken: true, expectedTaskID: talkTaskID,
+                                                       recordingID: e.recording_id))
     }
 
     /// Push to talk pressed (not Live, which streams continuously).
     public func beginTalk() {
-        talk.begin(keeping: config.onDeviceSpeech != nil)
+        localTextWatch.cancel()
+        pointerAnchor = nil
+        invalidateSpeech()
+        talkTaskID = expectedTaskID
+        let freeze = codexPlanner && live == nil && activeTaskID != nil
+        talk.begin(keeping: config.onDeviceSpeech != nil, pause: freeze)
+        if freeze {
+            overlay?.model.cancelPreview()
+            // A key or button held across command lines must never stay
+            // down while the user speaks. Already posted actions stay posted.
+            work.async { [weak self] in
+                self?.simulation.releaseAll()
+                self?.executor.releaseAll()
+            }
+        }
+    }
+
+    /// A failed microphone cannot produce the correction or even an end
+    /// packet. Do not let the old operation through on a failed interruption.
+    public func talkStartFailed() {
+        if talk.inputEpoch == nil {
+            userStop()
+        } else {
+            _ = talk.end()
+            invalidateSpeech()
+        }
     }
 
     /// Push to talk released. Carries the pointer at that moment, so a spoken
     /// "click" (an instant command) lands where the user points. Typed text
     /// carries none: the pointer is then on the popover, not on the app.
-    public func endAudio() {
-        talk.end()
+    @discardableResult
+    public func endAudio() -> Bool {
+        if talk.inputEpoch == nil {
+            // A batched command can still be behind a wait or an in-flight
+            // operation at key-up. Reject it when its turn comes, in order.
+            staleSpeechCommands.formUnion(queue.map(\.cmd_id))
+        }
+        guard let recording = talk.end() else { return false }
         let p = Displays.pointer
-        send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
+        let point = ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())
+        send(EventType.inputAudioEnd, InputAudioEnd(pointer: point, expectedTaskID: talkTaskID, recordingID: recording.id))
+        return !recording.interrupted && talkTaskID == expectedTaskID
     }
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
@@ -797,6 +1024,8 @@ public final class ClientSession {
     /// Start the always-on live session (voice + screen). Audio then goes to
     /// the live model continuously via `sendAudio`; no `endAudio` needed.
     public func startLive(provider: String? = nil) {
+        localTextWatch.cancel()
+        invalidateSpeech()
         stopped = false
         tap?.resetKillSwitch()
         send(EventType.liveStart, LiveStart(provider: provider, speak: speakLive))
@@ -804,10 +1033,12 @@ public final class ClientSession {
 
     public func stopLive() {
         send(EventType.liveStop, [String: String]())
-        voice.flush()
+        voice?.flush()
     }
 
     func answerAX(_ q: AXQuery) {
+        if q.shortcuts != nil { return answerShortcuts(q) }
+        if q.tab_label != nil || q.frame_seq != nil || q.open_cmd_id != nil { return answerTab(q) }
         // A session with a target app answers about that target only (in
         // Private mode, the process the capture is bound to); the query's own
         // `app` is ignored.
@@ -824,6 +1055,211 @@ public final class ClientSession {
                 self.send(EventType.axResult, AXResult(queryID: q.query_id, app: name, elements: els, windows: wins,
                                                           frame: mapping.map { [$0.shotW, $0.shotH] }))
                 self.events.axQuery(q, els.count, Date().timeIntervalSince(t0) * 1000)
+            }
+        }
+    }
+
+    /// Read the keyboard recipient, never a process chosen in a query.
+    /// No result is authority to post a key. Executor checks again at use.
+    private func answerShortcuts(_ q: AXQuery) {
+        func answer(_ items: [String: String] = [:]) {
+            send(EventType.axResult, AXResult(queryID: q.query_id, app: nil, elements: [], shortcuts: items))
+        }
+        guard q.shortcuts == true, q.app == nil, q.tab_label == nil, q.open_cmd_id == nil,
+              let seq = q.frame_seq, let mapping = frames[seq], latest == mapping,
+              capabilities.contains("ax.shortcuts"), !closed, !stopped, !takeoverPending,
+              !sharingStoppedByUser, !screensAsleep, framesHeld == nil, capturer?.stopped == false,
+              let task = activeTaskID, live == nil, let speech = talk.inputEpoch
+        else { return answer() }
+        let bound = config.isPrivate ? capturer?.bound : nil
+        guard !config.isPrivate || bound != nil else { return answer() }
+        let allowed = inputGuard(ticket: generation, speech: speech, seq: seq)
+        let backend = executor
+        work.async { [weak self, shortcutHints] in
+            func recipient() -> pid_t? {
+                if backend.mode == .drive && backend.targetApp == nil { return backend.frontmostPID() }
+                return backend.targetPID(at: nil)
+            }
+            var items = [String: String]()
+            if allowed(), let pid = recipient(), bound == nil || bound?.pid == pid {
+                let local = shortcutHints.hints(pid: pid)
+                if allowed(), recipient() == pid { items = local }
+                else { shortcutHints.reset() }
+            }
+            let result = items
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let current = allowed() && self.activeTaskID == task && self.framesHeld == nil && !self.stopped &&
+                    self.latest == mapping && !self.takeoverPending && (bound == nil || self.capturer?.bound == bound)
+                answer(current ? result : [:])
+            }
+        }
+    }
+
+    private var supportsTabs: Bool {
+        config.ownerToken != nil && BrainLaunch.localEndpoint(config.brainURL.absoluteString) != nil &&
+            config.mode == .background && config.captureEnabled && !config.blankFrames && config.capture.hidePasswordManagers
+    }
+
+    private var maySelectTab: Bool {
+        supportsTabs && brainVerified && !closed && !stopped && !takeoverPending && !sharingStoppedByUser &&
+            !screensAsleep && framesHeld == nil && capturer?.stopped == false && activeTaskID != nil &&
+            (!config.isPrivate || capturer?.bound != nil) && live == nil && executor.held.isEmpty
+    }
+
+    /// Freeze the command's capture, task and speech context on the main
+    /// queue. Only thread-safe checks run on the AX and input queues.
+    private func inputGuard(ticket: UUID, speech: UInt64?, seq: UInt32?, tab: UUID? = nil) -> () -> Bool {
+        let gate = capturer?.inputGate
+        return { [weak self] in
+            guard let self, self.generation == ticket, let speech, self.talk.inputEpoch == speech,
+                  gate?.allows(seq) ?? true else { return false }
+            return tab == nil || self.tabLock.withLock { self.tabEpoch == tab }
+        }
+    }
+
+    var lookupTab = NativeTabs.lookup
+    var pressTab = NativeTabs.press
+    var browserNavigation = BrowserNavigation()
+
+    /// Invalidate both an outstanding lookup and a click waiting on the
+    /// input queue. Only the epoch is read from outside the main thread.
+    private func cancelTab(keepingLaunch: Bool = false) {
+        tabLock.withLock { tabEpoch = UUID() }
+        switched = nil
+        pendingTab = nil
+        if !keepingLaunch { tabLaunch = nil }
+    }
+
+    func tabTargetCurrent(_ element: AXElementInfo, seq: UInt32) -> Bool {
+        targetCurrent(.click(x: element.x + element.w / 2, y: element.y + element.h / 2,
+                             button: .left, count: 1), seq: seq)
+    }
+
+    private func answerTab(_ q: AXQuery) {
+        cancelTab(keepingLaunch: q.open_cmd_id != nil)
+        let epoch = tabEpoch, start = clock.now()
+        func unavailable() {
+            send(EventType.axResult, AXResult(queryID: q.query_id, app: nil, elements: [], tabStatus: "unavailable"))
+        }
+        guard maySelectTab, let label = q.tab_label, !label.isEmpty, label.count <= 64,
+              let seq = q.frame_seq, let mapping = frames[seq], latest == mapping, let speech = talk.inputEpoch else {
+            return unavailable()
+        }
+        let allowed = inputGuard(ticket: generation, speech: speech, seq: seq, tab: epoch)
+        guard allowed() else { return unavailable() }
+        let launch: NativeTabs.Launch?
+        if q.open_cmd_id != nil || q.app != nil {
+            let captured = historyLock.withLock { history.entries.first { $0.seq == seq }?.ts }
+            guard tabLaunch?.bind(q, lastCommand: lastRanCmd, captured: captured, now: start, speech: speech,
+                                  privateProcess: config.isPrivate ? capturer?.bound : nil) == true
+            else { return unavailable() }
+            launch = tabLaunch
+        } else { launch = nil }
+        let target = launch?.app ?? config.targetApp
+        let bound = launch?.process ?? (config.isPrivate ? capturer?.bound : nil)
+        let expires = min(start + 3, launch?.expires ?? .infinity)
+        axWork.async { [weak self, lookupTab] in
+            guard let self else { return }
+            let result = allowed() ? lookupTab(label, mapping, target, bound) : .unavailable
+            DispatchQueue.main.async {
+                guard self.tabEpoch == epoch, !self.closed else { return }
+                let valid = self.maySelectTab && self.latest == mapping && self.frames[seq] == mapping &&
+                    allowed() && self.clock.now() < expires &&
+                    (!self.config.isPrivate || self.capturer?.bound == bound)
+                func answer(_ response: AXResult) {
+                    self.send(EventType.axResult, response)
+                    self.events.axQuery(q, response.elements.count, (self.clock.now() - start) * 1000)
+                }
+                var reply = AXResult(queryID: q.query_id, app: nil, elements: [],
+                                     frame: [mapping.shotW, mapping.shotH], tabStatus: valid ? result.status : "unavailable")
+                if valid, launch != nil, case .match(let match) = result,
+                   !self.tabTargetCurrent(match.element, seq: seq) {
+                    // The sidebar moved while AX was reading the window. Keep
+                    // the launch for a read-only retry instead of issuing a
+                    // ticket that would already fail the input motion check.
+                    reply.tab_status = "unavailable"
+                    self.capturer?.requestPostOpenFrame(after: self.clock.now())
+                } else if valid, case .match(let match) = result {
+                    self.tabLaunch = nil
+                    reply.elements = [match.element]
+                    if match.selected {
+                        // No click will follow this reply. Commit the target
+                        // before acknowledging it, in order with other input.
+                        self.work.async { [reply] in
+                            let routed = self.executor.followTab(match.process) {
+                                self.clock.now() < expires && self.tabTargetCurrent(match.element, seq: seq) && allowed()
+                            }
+                            DispatchQueue.main.async {
+                                guard self.tabEpoch == epoch, !self.closed else { return }
+                                if routed && allowed() && self.maySelectTab { answer(reply) } else { unavailable() }
+                            }
+                        }
+                        return
+                    }
+                    self.pendingTab = (q.query_id, seq, speech, expires, match, target)
+                } else if valid, launch != nil, result.status == "missing" || result.status == "unavailable" {
+                    self.capturer?.requestPostOpenFrame(after: self.clock.now())
+                } else {
+                    self.tabLaunch = nil
+                }
+                answer(reply)
+            }
+        }
+    }
+
+    /// This command can only use the exact handle returned by the lookup.
+    /// Any mismatch consumes the grant and cannot become a coordinate click.
+    private func runTab(_ cmd: WireCommand, _ command: Command, backend: Executor, ticket: UUID) {
+        let pending = pendingTab, epoch = tabEpoch
+        pendingTab = nil
+        guard maySelectTab, backend === executor, backend.mode == .background, let p = pending,
+              let seq = cmd.frame_seq, seq >= p.seq, frames[p.seq] == p.match.mapping,
+              frames[seq] == p.match.mapping, latest == p.match.mapping,
+              !config.isPrivate || capturer?.bound == p.match.process,
+              NativeTabs.accepts(cmd, command, id: p.id, element: p.match.element) else {
+            cancelTab()
+            finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+            return
+        }
+        let allowed = inputGuard(ticket: ticket, speech: p.speech, seq: p.seq, tab: epoch)
+        work.async { [weak self, pressTab] in
+            guard let self, self.generation == ticket else { return }
+            let result = pressTab(p.match, p.target) {
+                self.targetCurrent(command, seq: p.seq) && self.clock.now() < p.expires && allowed()
+            }
+            let out = result.ok && !backend.followTab(p.match.process, allowed: allowed)
+                ? ExecOutcome(ok: false, error: "stale_target", via: result.via) : result
+            DispatchQueue.main.async {
+                guard self.generation == ticket else { return }
+                self.finish(cmd, out)
+            }
+        }
+    }
+
+    private func runBrowser(_ cmd: WireCommand, _ command: Command, backend: Executor, ticket: UUID) {
+        let previous = switched
+        cancelTab()
+        let epoch = tabEpoch
+        guard maySelectTab, backend === executor, let speech = talk.inputEpoch,
+              let seq = cmd.frame_seq, let mapping = frames[seq], latest == mapping,
+              BrowserNavigation.accepts(cmd, command),
+              cmd.browser?.after == nil || (lastRanCmd == cmd.browser?.after && previous?.speech == speech)
+        else {
+            finish(cmd, ExecOutcome(ok: false, error: "browser_unavailable", via: "none"))
+            return
+        }
+        let allowed = inputGuard(ticket: ticket, speech: speech, seq: seq, tab: epoch)
+        work.async { [weak self, browserNavigation] in
+            guard let self, self.generation == ticket else { return }
+            let (out, selection) = browserNavigation.run(cmd, command, backend: backend, previous: previous?.tab,
+                                                         allowed: allowed)
+            DispatchQueue.main.async {
+                guard self.generation == ticket else { return }
+                if let selection, allowed(), self.maySelectTab {
+                    self.switched = (selection, speech)
+                }
+                self.finish(cmd, out)
             }
         }
     }
@@ -860,8 +1296,52 @@ public final class ClientSession {
         return NSBitmapImageRep(cgImage: img).representation(using: .jpeg, properties: [.compressionFactor: 0.7])
     }
 
+    /// An observation never resumes input, changes the sharing policy or
+    /// requests extra frames. Only an idle, already shared local session
+    /// with the app's own windows excluded can run this command.
+    @discardableResult public func watchLocalText(_ text: String) -> Bool {
+        guard brainVerified, !closed, !sharingStoppedByUser, !screensAsleep,
+              BrainLaunch.localEndpoint(config.brainURL.absoluteString) != nil,
+              config.captureEnabled, !config.blankFrames, !config.capture.includeOwnWindows,
+              config.capture.hidePasswordManagers, framesHeld == nil, capturer?.stopped == false,
+              !planning, !watching, activeTaskID == nil, live == nil, !microphoneCapturing,
+              !busy, !inputUnfinished, overlay?.model.state != .waiting else { return false }
+        localTextWatch.onStatus = { [weak self] status in
+            guard let self else { return }
+            self.events.localTextWatch(status)
+            guard let model = self.overlay?.model, model.state != .waiting else { return }
+            switch status {
+            case .watching: model.set(state: .watching, text: "Looking for text on this Mac")
+            case .found: model.set(state: .done, text: "Text found")
+            case .timedOut: model.set(state: .idle, text: "No match in two minutes")
+            case .failed: model.showError("Local text recognition failed")
+            case .cancelled: if model.state == .watching { model.set(state: .idle) }
+            case .missingTerm, .unavailable: break
+            }
+        }
+        localTextWatch.start(text)
+        return localTextWatch.running
+    }
+
+    public func stopLocalTextWatch() { localTextWatch.cancel() }
+
+    func observeLocalText(_ frame: CapturedFrame) {
+        guard localTextWatch.running else { return }
+        localTextWatch.sample(frame) { [weak self, seq = frame.seq, ts = frame.captured ?? frame.ts] x, y in
+            guard let self, !self.closed, !self.screensAsleep, !self.sharingStoppedByUser,
+                  self.framesHeld == nil, self.clock.now() - ts <= 2,
+                  let m = self.frames[seq],
+                  self.targetCurrent(.click(x: x, y: y, button: .left, count: 1), seq: seq) else { return false }
+            // Point through the overlay only. No input executor or wire command.
+            let p = m.toGlobal(Double(x), Double(y))
+            self.overlay?.model.point(to: CGPoint(x: p.x, y: p.y))
+            return true
+        }
+    }
+
     func sendFrame(_ f: CapturedFrame) {
-        guard connection.isOpen, mayTalk else { return }
+        guard connection.isOpen, mayTalk, !screensAsleep,
+              capturer?.inputGate.accept(f) ?? true else { return }
         captureRecovered()
         lastFrameSeq = max(lastFrameSeq, f.seq)
         // A frame goes out: whatever held frames before (even a capture that
@@ -869,18 +1349,53 @@ public final class ClientSession {
         if framesHeld != nil { heldFrames(nil, since: 0) }
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
         send(EventType.mediaFrameMeta, f.meta)
-        history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
+        recordFrame(f)
+        observeLocalText(f)
+        events.frame(f)
+        refreshElements(seq: f.seq, mapping: f.mapping)
+    }
+
+    func recordFrame(_ f: CapturedFrame) {
+        historyLock.withLock {
+            history.record(seq: f.seq, ts: min(f.ts, f.captured ?? f.ts), changedRect: f.changedRect, mapping: f.mapping, changes: f.changes)
+        }
         frames[f.seq] = f.mapping
         if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
         latest = f.mapping
-        events.frame(f)
-        refreshElements(seq: f.seq, mapping: f.mapping)
+    }
+
+    /// Safe to ask again from the executor queue after focus/AX waits.
+    /// Inspect is cut from its original frame and element commands reread AX.
+    func targetCurrent(_ command: Command, seq: UInt32?, anchor: PointerAnchor? = nil) -> Bool {
+        if case .holdMouse = command {
+            guard let anchor else { return false }
+            let point = Command.move(x: anchor.x, y: anchor.y)
+            // Even a hold naming the newest frame must not authorize a
+            // press on a control that moved since the preceding move.
+            return targetCurrent(point, seq: anchor.seq) &&
+                (seq == anchor.seq || targetCurrent(point, seq: seq))
+        }
+        guard let seq, let point = command.point else { return true }
+        let checkMotion: Bool
+        switch command {
+        case .inspect: return true
+        case .move, .click, .double, .drag: checkMotion = true
+        default: checkMotion = false
+        }
+        let now = clock.now()
+        return historyLock.withLock {
+            if history.isStale(seq: seq, now: now, point: point, checkMotion: checkMotion) { return false }
+            if case .drag(_, _, let x, let y) = command {
+                return !history.isStale(seq: seq, now: now, point: (x, y), checkMotion: true)
+            }
+            return true
+        }
     }
 
     // MARK: element tables (ax.elements)
 
     var tables = ElementTableStore<AXNode>()
-    var lastTable: (id: String, entries: [ElementEntry<AXNode>], size: [Int])?
+    var lastTable: (id: String, entries: [ElementEntry<AXNode>], size: [Int], truncated: Bool)?
     var readingElements = false
     var pendingElements: (seq: UInt32, mapping: Mapping)?
     public private(set) var elementReads: [Double] = []  // ms per table read, for logs and benches
@@ -922,15 +1437,20 @@ public final class ClientSession {
 
     func publishTable(seq: UInt32, mapping: Mapping, entries: [ElementEntry<AXNode>], truncated: Bool) {
         guard connection.isOpen else { return }
-        let size = [mapping.shotW, mapping.shotH]
-        if let last = lastTable, last.size == size, ElementOrdering.sameTable(last.entries, entries) {
-            send(EventType.axElements, AXElements(table: last.id, frameSeq: seq, frame: size, elements: nil, unchanged: true))
-            return
+        let update = tableUpdate(seq: seq, size: [mapping.shotW, mapping.shotH], entries: entries, truncated: truncated)
+        send(EventType.axElements, update)
+    }
+
+    func tableUpdate(seq: UInt32, size: [Int], entries: [ElementEntry<AXNode>], truncated: Bool) -> AXElements {
+        // An identical prefix no longer proves a unique target if the AX read hit its limit.
+        if let last = lastTable, last.size == size, last.truncated == truncated,
+           ElementOrdering.sameTable(last.entries, entries) {
+            return AXElements(table: last.id, frameSeq: seq, frame: size, elements: nil, unchanged: true)
         }
         let id = tables.add(entries)
-        lastTable = (id, entries, size)
-        send(EventType.axElements, AXElements(table: id, frameSeq: seq, frame: size, elements: entries.map(\.info),
-                                              truncated: truncated ? true : nil))
+        lastTable = (id, entries, size, truncated)
+        return AXElements(table: id, frameSeq: seq, frame: size, elements: entries.map(\.info),
+                          truncated: truncated ? true : nil)
     }
 
     /// The label the overlay shows for the brain's `label`. "Listening" is
@@ -986,6 +1506,8 @@ public final class ClientSession {
     func heldFrames(_ why: SecureFieldMask.Hold?, since: Double) {
         framesHeld = why.map { ($0, since) }
         if let why {
+            shortcutHints = MenuShortcut.Cache()
+            cancelTab()
             events.log("frames held for \(Int(clock.now() - since)) s: \(why.rawValue)")
             overlay?.model.showError(why.overlayText)
         } else {
@@ -1065,10 +1587,15 @@ public final class ClientSession {
             }
         case EventType.labelUpdated:
             if let l = try? env.payload(LabelUpdated.self) {
+                localTextWatch.cancel()
                 // The first response can take seconds. A confirmation
                 // is waiting for the user to click or type.
                 planning = l.label == "Thinking" || l.label == "Working"
+                // A read-only watch samples color changes, but ordinary
+                // typing or pointer movement shouldn't stop observation.
+                watching = l.label == "Watching"
                 if l.label == "Paused" || l.label == "Listening" {
+                    if l.label == "Paused" { activeTaskID = nil }
                     takeoverPending = false
                     halt(nack: nil)
                 }
@@ -1076,6 +1603,7 @@ public final class ClientSession {
                 events.label(l)
             }
         case EventType.commands:
+            localTextWatch.cancel()
             guard !takeoverPending else { return }  // old commands may still be in flight
             if let c = try? env.payload(CommandsEvent.self) {
                 // A command delivered again never runs twice; the brain
@@ -1085,7 +1613,17 @@ public final class ClientSession {
                     events.log("cmd \(cmd.cmd_id): delivered again, not run")
                     return false
                 }
-                queue += fresh.map { var w = $0; if w.frame_seq == nil { w.frame_seq = c.frame_seq }; return w }
+                queue += fresh.map {
+                    var cmd = $0
+                    if cmd.frame_seq == nil, cmd.shortcut_title == nil { cmd.frame_seq = c.frame_seq }
+                    // Bind legacy input before a wait can borrow a frame
+                    // from after an interruption. Native shortcuts always
+                    // require an explicit frame from the brain.
+                    if cmd.frame_seq == nil, cmd.browser == nil, cmd.tab_query_id == nil, cmd.shortcut_title == nil, capturer != nil {
+                        cmd.frame_seq = lastFrameSeq
+                    }
+                    return cmd
+                }
                 pump()
             }
         case EventType.safetyStarted, EventType.safetyFinished:
@@ -1098,6 +1636,7 @@ public final class ClientSession {
                 if s.outcome == "block" { overlay?.model.showError(s.reason ?? "Blocked for safety") }  // showError fits it in 40
             }
         case EventType.confirmRequest:
+            localTextWatch.cancel()
             guard !takeoverPending else { return }
             if let r = try? env.payload(ConfirmRequest.self) { confirm(r) }
         case EventType.inkDraw:
@@ -1106,6 +1645,11 @@ public final class ClientSession {
             if let s = try? env.payload(SayEvent.self) { say(s.text) }
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
+                if t.state == "active" {
+                    localTextWatch.cancel()
+                    activeTaskID = t.task_id
+                }
+                else if activeTaskID == t.task_id { activeTaskID = nil }
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
                 events.task(t)
             }
@@ -1113,8 +1657,10 @@ public final class ClientSession {
             if let q = try? env.payload(AXQuery.self) { answerAX(q) }
         case EventType.liveState:
             if let l = try? env.payload(LiveState.self) {
+                if l.on { cancelTab() }
                 live = l.on ? l : nil
-                if !l.on { voice.flush() }
+                refreshCaptureRate()
+                if !l.on { voice?.flush() }
                 overlay?.model.set(state: l.on && config.sendsMicrophone ? .listening : .idle)
                 if let e = l.error { overlay?.model.showError(e) }
                 events.liveState(l)
@@ -1126,7 +1672,7 @@ public final class ClientSession {
             }
         case EventType.liveActivity:
             if let a = try? env.payload(LiveActivity.self) {
-                if a.interrupted == true { voice.flush() }
+                if a.interrupted == true { voice?.flush() }
                 if a.who == "user", a.active, !busy { overlay?.model.set(state: .listening) }
                 events.liveActivity(a)
             }
@@ -1135,9 +1681,9 @@ public final class ClientSession {
         case EventType.error:
             if let e = try? env.payload(ErrorEvent.self) {
                 if e.code == "audio", e.speech_fallback == true, config.onDeviceSpeech != nil {
-                    let pcm = talk.take()
+                    guard let pcm = talk.take(for: e.recording_id) else { return }
                     if !pcm.isEmpty {
-                        Task { await self.transcribeOnDevice(pcm, after: e) }
+                        onDeviceTranscription = Task { await self.transcribeOnDevice(pcm, after: e) }
                         return
                     }
                 }
@@ -1179,11 +1725,12 @@ public final class ClientSession {
     }
 
     func confirm(_ r: ConfirmRequest) {
-        if let o = overlay {
+        let skill = BuddyModel.Confirm.isSkillPreview(r.summary)
+        if let o = overlay, !stopped, !closed {
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
-                                   countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
+                                   countdown: Self.confirmWait(requested: r.countdown_s, limit: skill ? 60 : confirmCountdown))
         } else {
-            let ok = config.autoConfirm ?? false
+            let ok = !skill && !stopped && !closed && config.autoConfirm == true
             events.log("confirmation \(ok ? "approved" : "denied") by --confirm policy")
             send(EventType.confirmReply, ConfirmReply(confirmID: r.confirm_id, approved: ok))
         }
@@ -1364,10 +1911,16 @@ public final class ClientSession {
 
     // MARK: - Commands
 
+    /// A correction or loss of capture requires a new observation.
+    private func staleInput(_ cmd: WireCommand) {
+        finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+    }
+
     /// Run queued commands one at a time; acknowledge each.
     func pump() {
         guard inFlight == nil, !queue.isEmpty else { return }
         let cmd = queue.removeFirst()
+        let staleForSpeech = staleSpeechCommands.remove(cmd.cmd_id) != nil
         inFlight = cmd
         busy = true
         // An Insert's `type` line, checked before any backend is picked.
@@ -1384,16 +1937,50 @@ public final class ClientSession {
             return
         }
         let ticket = generation
-        let mapping = cmd.frame_seq.flatMap { frames[$0] } ?? latest
+        let mapping = cmd.frame_seq == nil ? latest : cmd.frame_seq.flatMap { frames[$0] }
         let parsed = CommandParser.parse(cmd.line, width: mapping?.shotW, height: mapping?.shotH)
         guard let p = parsed, let command = p.command else {
+            pointerAnchor = nil
             var reason = "unparsed"
             if case .rejected(let r)? = parsed?.result { reason = r }
             finish(cmd, ExecOutcome(ok: false, error: "bad_command: \(reason)", via: "none"))
             return
         }
+        if cmd.shortcut_title != nil {
+            guard case .press(let keys) = command, keys.count >= 2, mapping != nil, cmd.frame_seq != nil,
+                  backend.mode == .background || backend.mode == .drive,
+                  cmd.target == nil, cmd.image == nil, cmd.element == nil, cmd.ax_only == nil,
+                  cmd.tab_query_id == nil, cmd.browser == nil else {
+                finish(cmd, Executor.shortcutUnavailable)
+                return
+            }
+        }
+        let inputEpoch = talk.inputEpoch
+        if (inputEpoch == nil || staleForSpeech) && command.verb != "release" {
+            staleInput(cmd)
+            return
+        }
+        if cmd.browser != nil {
+            pointerAnchor = nil
+            runBrowser(cmd, command, backend: backend, ticket: ticket)
+            return
+        }
+        if cmd.tab_query_id != nil {
+            pointerAnchor = nil
+            runTab(cmd, command, backend: backend, ticket: ticket)
+            return
+        }
+        cancelTab()
+        let launchEpoch = tabEpoch
+        let reference = cmd.frame_seq ?? frames.keys.max()
+        let allowed = inputGuard(ticket: ticket, speech: inputEpoch, seq: reference)
+        if command.verb != "release" && !allowed() {
+            staleInput(cmd)
+            return
+        }
         if command.element != nil {
-            runElement(cmd, command, backend: backend, ticket: ticket)
+            if !command.isShow { pointerAnchor = nil }
+            runElement(cmd, command, backend: backend, ticket: ticket, allowed: allowed)
             return
         }
         if case .copyRegion = command {
@@ -1405,8 +1992,17 @@ public final class ClientSession {
         // inspect posts no input, and the brain cuts its zoom from the turn's
         // own frame: a screen that changed since is not a reason to fail it
         // (public #938).
-        let readsItsFrame: Bool = { if case .inspect = command { return true } else { return false } }()
-        if !readsItsFrame, let pt = command.point, history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
+        let anchor = pointerAnchor?.backend == ObjectIdentifier(backend) ? pointerAnchor : nil
+        let destination: (x: Int, y: Int)?
+        switch command {
+        case .move, .click, .double, .scroll: destination = command.point
+        case .drag(_, _, let x, let y): destination = (x, y)
+        default: destination = nil
+        }
+        if destination != nil { pointerAnchor = nil }
+        if !targetCurrent(command, seq: reference, anchor: anchor) {
+            pointerAnchor = nil
+            if !backend.held.isEmpty { work.async { backend.releaseAll() } }
             finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
             return
         }
@@ -1418,29 +2014,46 @@ public final class ClientSession {
             }
             return
         }
-        if command.isShow {
-            // Point and ink: the executor checks the mode (and posts nothing),
-            // then the overlay shows it; the ack does not wait for the flight.
-            let out = backend.execute(command, mapping: mapping)
-            if out.ok, case .draw(let d) = command {
-                runDraw(cmd, d, mapping: mapping, element: nil, ticket: ticket)
-                return
-            }
-            if out.ok { show(command, mapping: mapping, outcome: out) }
-            finish(cmd, out)
-            return
-        }
         // The action runs now; the Drop flies to the target alongside it.
-        if let pt = command.point, let m = mapping, let o = overlay, config.flyToTargets {
+        if !command.isShow, let pt = command.point, let m = mapping, let o = overlay, config.flyToTargets {
             let g = m.toGlobal(Double(pt.x), Double(pt.y))
             o.model.fly(to: CGPoint(x: g.x, y: g.y))
         }
-        work.async { [weak self] in
+        work.async { [weak self, shortcutHints] in
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
-            let out = backend.execute(command, mapping: mapping, confirmed: cmd.confirmed == true)
+            let out = backend.guardedInput(allowed: {
+                command.verb == "release" ? self.generation == ticket : allowed()
+            }, target: {
+                self.targetCurrent(command, seq: reference, anchor: anchor)
+            }, holdAt: anchor?.global) {
+                backend.execute(command, mapping: mapping, confirmed: cmd.confirmed == true, browser: nil,
+                                shortcutTitle: cmd.shortcut_title)
+            }
+            if let title = cmd.shortcut_title { shortcutHints.didUse(title, ok: out.ok) }
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
+                if case .open(let app) = command, out.ok, let process = out.openedProcess,
+                   let at = out.postedAt, let inputEpoch, allowed(),
+                   self.tabEpoch == launchEpoch, self.maySelectTab, backend === self.executor,
+                   !self.config.isPrivate || self.capturer?.bound == process {
+                    let now = self.clock.now()
+                    self.tabLaunch = NativeTabs.Launch(commandID: cmd.cmd_id, app: app, process: process,
+                                                      postedAt: at, expires: now + 5, speech: inputEpoch)
+                    self.capturer?.requestPostOpenFrame(after: now)
+                }
+                if out.ok, allowed(), let point = destination, let reference, let mapping {
+                    let global = mapping.toGlobal(Double(point.x), Double(point.y))
+                    self.pointerAnchor = PointerAnchor(backend: ObjectIdentifier(backend), seq: reference,
+                                                       x: point.x, y: point.y, global: CGPoint(x: global.x, y: global.y))
+                }
+                // Even a show command consumes any previous AX selection.
+                // Keep that state on the same serial queue as input cleanup.
+                if out.ok, case .draw(let d) = command {
+                    self.runDraw(cmd, d, mapping: mapping, element: nil, ticket: ticket)
+                    return
+                }
+                if out.ok, command.isShow { self.show(command, mapping: mapping, outcome: out) }
                 self.finish(cmd, out)
             }
         }
@@ -1450,7 +2063,8 @@ public final class ClientSession {
     /// never `localNote`.
     /// `press #N` and friends: resolve N in the table the brain named, then
     /// re-read and act on the executor's queue (never on the main thread).
-    func runElement(_ cmd: WireCommand, _ command: Command, backend: Executor, ticket: UUID) {
+    func runElement(_ cmd: WireCommand, _ command: Command, backend: Executor, ticket: UUID,
+                    allowed: @escaping () -> Bool) {
         guard let ref = cmd.element, ref.n == command.element, let entry = tables.lookup(table: ref.table, n: ref.n) else {
             // An unknown or dropped table: the brain replans on a newer one.
             finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
@@ -1463,8 +2077,10 @@ public final class ClientSession {
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
-            let out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
-                                             axOnly: cmd.ax_only == true, confirmed: cmd.confirmed == true)
+            let out = backend.guardedInput(allowed: allowed) {
+                backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
+                                       axOnly: cmd.ax_only == true, confirmed: cmd.confirmed == true)
+            }
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
                 if out.ok, case .draw(let d) = command, let area = out.area {
@@ -1525,23 +2141,42 @@ public final class ClientSession {
 
     /// Cancel pending work, release held input, tell the brain.
     func halt(nack scope: NackScope?) {
+        // Invalidate before any UI callbacks or audio flush can block.
+        generation = UUID()
+        shortcutHints = MenuShortcut.Cache()
+        cancelTab()
+        pointerAnchor = nil
+        localTextWatch.cancel()
+        overlay?.model.answerConfirm(false)
         let interruptPlan = scope == .userInput && config.interruptsOnInput && planning && !takeoverPending
         planning = false
+        watching = false
         overlay?.model.cancelPreview()  // nothing previewed runs after a stop
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
+        staleSpeechCommands.removeAll()
         insertPending = false
+        if scope == .escape || closed {
+            let wasTalking = talk.end() != nil
+            activeTaskID = nil
+            invalidateSpeech()
+            if wasTalking { events.cancelTalk() }
+        }
         if scope == .escape {
-            voice.flush()
+            voice?.flush()
             escapePressed()
         }
         inFlight = nil
         busy = false
-        generation = UUID()
-        let released = work.sync {
+        // Do not block the UI or the Stop notification on an AX request or
+        // application launch. Cleanup remains ordered before any new input.
+        var completed: [String] = []
+        let cleanup = DispatchWorkItem { [simulation, executor] in
             simulation.releaseAll()
-            return executor.releaseAll()
+            completed = executor.releaseAll()
         }
+        work.async(execute: cleanup)
+        let released = cleanup.wait(timeout: .now() + .milliseconds(8)) == .success ? completed : []
         guard let scope else { return }
         if interruptPlan || !ids.isEmpty || scope == .escape || !released.isEmpty {
             if scope == .userInput { takeoverPending = true }

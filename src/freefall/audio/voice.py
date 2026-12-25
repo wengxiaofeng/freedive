@@ -19,8 +19,9 @@ from typing import AsyncIterator, Awaitable, Callable
 from ..decide import base as dq
 from ..decide.base import Decider
 from .early import EarlyTranscriber
+from .finals import MAX_PENDING_FINALS, PendingFinals
 from .stt import STT
-from .utterance import clean_transcript
+from .utterance import clean_transcript, is_stop
 from .vad import EnergyVAD
 
 INTENT_COMPLETE = dq.Question(
@@ -36,7 +37,7 @@ INTENT_COMPLETE = dq.Question(
 
 @dataclass
 class VoiceEvent:
-    kind: str  # partial | intent | final | ignored | stt_error
+    kind: str  # partial | intent | final | stop | ignored | stt_error
     text: str
     t: float  # seconds since pipeline start
     probability: float | None = None
@@ -87,6 +88,14 @@ class VoicePipeline:
     had_final_decision_failure: bool = field(default=False, init=False)
     on_intent: Callable[[str], Awaitable[None] | None] | None = None
     on_final: Callable[[str], Awaitable[None] | None] | None = None
+    on_stop: Callable[[str], Awaitable[None] | None] | None = None
+    following_up: Callable[[], bool] | None = None
+    # Called at VAD onset. An active task can hold dispatch until the
+    # utterance is fully handled (also for ignored, failed or cancelled STT).
+    pause_for_speech: Callable[[], Callable[[], None] | None] | None = None
+    on_failure: Callable[[str], Awaitable[None] | None] | None = None
+    # Only local, final-only recognition can overlap after an accepted request.
+    overlap_followups: bool = False
 
     async def _addressed(self, text: str, partial: bool = False) -> tuple[float | None, float]:
         """P(addressed to agent). For partials, batch `intent_complete` in the
@@ -100,7 +109,10 @@ class VoicePipeline:
         t0 = time.perf_counter()
         try:
             async with asyncio.timeout(5.0):
-                answers = await self.decider.decide(questions, text=text)
+                if not partial and self.following_up and self.following_up():
+                    answers = await self.decider.decide(questions, text=text, state={"followup": True})
+                else:
+                    answers = await self.decider.decide(questions, text=text)
             probs = [a.probability for a in answers if a.probability is not None]
             return (min(probs) if probs else None), (time.perf_counter() - t0) * 1000
         except Exception:
@@ -123,6 +135,8 @@ class VoicePipeline:
         pending_fired = False
         accept_partials = False
         early: EarlyTranscriber | None = None
+        release: Callable[[], None] | None = None
+        finals = PendingFinals()
 
         async def partial(pcm: bytes, rate: int) -> None:
             nonlocal pending_fired
@@ -146,7 +160,7 @@ class VoicePipeline:
                 await self._emit(self.on_intent, text)
 
         async def finish_utterance(pcm: bytes, rate: int) -> None:
-            nonlocal pending, accept_partials, early
+            nonlocal pending, accept_partials, early, release
             # A recognizer or decider may still return a result when cancelled.
             accept_partials = False
             # Stop unpublished partials. An intent callback that already
@@ -158,12 +172,27 @@ class VoicePipeline:
                     pending.cancel()
                     await asyncio.gather(pending, return_exceptions=True)
                 pending = None
+            if self.overlap_followups and self.following_up and self.following_up():
+                if len(finals.pending) >= MAX_PENDING_FINALS:
+                    finals.stop()
+                    await self._emit(self.on_failure, "speech queue full")
+                    return
+                # The new hold belongs to this recognition even when a later
+                # stop cancels it before the first await.
+                finals.submit(self._final(pcm, rate, start, early, finals, finals.tail), release, early)
+                release = early = None
+                return
             current, early = early, None
             await self._final(pcm, rate, start, current)
+            if release:
+                release()
+                release = None
             self._fired = False
 
         try:
             async for pcm, rate in chunks:
+                if finals.stopped:
+                    break
                 if vad is None:
                     vad = EnergyVAD(rate=rate)
                 # Copy the utterance so far only when we can submit it.
@@ -175,12 +204,14 @@ class VoicePipeline:
                 fed = False
                 for ev in vad.feed(pcm, emit_speech=partial_due):
                     if ev.kind == "start":
+                        if self.pause_for_speech:
+                            release = self.pause_for_speech()
                         if self.early:
                             # Starts from the floor the VAD has learned, so a
                             # fan heard before the request is not taken for voice.
                             early = EarlyTranscriber(self.stt, rate, noise_db=vad.noise_db)
                         fed = True  # this chunk is the VAD's pre-roll, not the pause
-                        accept_partials = True
+                        accept_partials = not self.overlap_followups
                         last_partial = time.monotonic()
                         self._fired = False
                     elif ev.kind == "speech":
@@ -200,21 +231,35 @@ class VoicePipeline:
                     # partials): the early run copies the utterance only when
                     # it starts.
                     early.feed(pcm, vad.utterance)
-            if vad is not None:
+            if vad is not None and not finals.stopped:
                 for ev in vad.flush():
                     await finish_utterance(ev.pcm, rate)
             if pending is not None:
                 await pending
+            await finals.drain()
             return self.events
         finally:
             accept_partials = False
+            if release:
+                release()
             if pending is not None:
                 pending.cancel()
                 await asyncio.gather(pending, return_exceptions=True)
             if early is not None:
                 early.cancel()
+            if finals.pending:
+                finals.stop()
+                await asyncio.gather(*finals.pending, return_exceptions=True)
 
-    async def _final(self, pcm: bytes, rate: int, start: float, early: EarlyTranscriber | None = None) -> None:
+    async def _final(
+        self,
+        pcm: bytes,
+        rate: int,
+        start: float,
+        early: EarlyTranscriber | None = None,
+        finals: PendingFinals | None = None,
+        previous: asyncio.Task | None = None,
+    ) -> None:
         t0 = time.perf_counter()
         try:
             text = await early.take() if early is not None else None
@@ -222,23 +267,45 @@ class VoicePipeline:
                 text = await self.stt.transcribe(pcm, rate)
             text = clean_transcript(text)
         except Exception as exc:
+            if finals:
+                finals.stop()
             reason = stt_failure_reason(exc)
             self.stt_failures.append(reason)
             self.events.append(VoiceEvent("stt_error", reason, time.monotonic() - start))
+            await self._emit(self.on_failure, "speech-to-text failed")
             return
         stt_ms = (time.perf_counter() - t0) * 1000
-        if not text:
+        if finals and finals.stopped:
             return
-        fired = self._fired
+        if text and self.on_stop and is_stop(text):
+            # A stop needs no model decision. Only a complete utterance
+            # counts, so e.g. "stop the timer" is still a normal request.
+            self.events.append(VoiceEvent("stop", text, time.monotonic() - start, stt_ms=stt_ms))
+            if finals:
+                finals.stop()
+            await self._emit(self.on_stop, text)
+            return
+        # Even ignored utterances must wait for their predecessor, so a
+        # later correction never bypasses a slow first one through a gap.
+        if previous:
+            await asyncio.shield(previous)
+        if not text or (finals and finals.stopped):
+            return
+        fired = not finals and self._fired
         p, dms = (1.0, 0.0) if fired else await self._addressed(text)
+        if finals and finals.stopped:
+            return
         # p is None only when a configured decider failed or gave no answer:
         # fail closed, so speech nobody judged as addressed never starts a task.
         if p is None:
             self.had_final_decision_failure = True
+            if finals:
+                finals.stop()
+            await self._emit(self.on_failure, "voice decision failed")
         kind = "final" if (p is not None and p >= 0.5) else "ignored"
         self.events.append(VoiceEvent(kind, text, time.monotonic() - start, p, stt_ms, dms))
         if kind == "final":
-            if not self._fired:
+            if not finals and not self._fired:
                 self._fired = True
                 await self._emit(self.on_intent, text)
             await self._emit(self.on_final, text)

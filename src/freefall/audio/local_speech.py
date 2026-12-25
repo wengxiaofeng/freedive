@@ -385,7 +385,12 @@ class Model:
         if len(wave) < RATE // 10:
             return ""
         # The loaded model is shared. Override its default only for this utterance.
-        options = {"language": language_hint} if language_hint in MODELS[self.spec].languages else self.options
+        model = MODELS[self.spec]
+        # Short Chinese commands often have too little audio for Whisper's
+        # language detector. An explicit zh setting selects its Mandarin token.
+        # Keep automatic detection for the other multilingual presets.
+        override = language_hint in model.languages or (model.kind == "whisper" and language_hint == "zh")
+        options = {"language": language_hint} if override else self.options
         return str(self.asr.recognize(wave, sample_rate=RATE, **options)).strip()
 
 

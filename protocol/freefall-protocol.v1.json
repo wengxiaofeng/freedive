@@ -23,9 +23,9 @@
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines"],
-  "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "secure_field"],
-  "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
+  "x-capabilities": ["ax.query", "ax.elements", "ax.tab", "ax.tab.open", "ax.shortcut", "ax.shortcuts", "browser.navigate", "live", "voice.out", "draw", "draw.visible", "routines", "watch.review"],
+  "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "secure_field", "ax_press_unconfirmed", "ax_tab_unsupported", "browser_unavailable", "browser_unverified"],
+  "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "ax-tab", "workspace", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
     "description": "Drawing on the user's screen: shapes, ink and the written answer card, sent as ordinary computer.commands lines (acknowledged with observed.via overlay, never posting input) in every mode, Guide included. The brain sends the lines below only to clients whose session.create capabilities include draw; without it only point and the four v1 lines (circle X Y R, arrow X1 Y1 X2 Y2, highlight X Y W H, clear) go out. draw.visible: the client lets its drawing layer into the frames it sends, so the model sees its own marks. Coordinates are frame pixels; #N is an element of the named table (WireCommand.element) and the drawing follows that element. The macOS client implements all of it.",
     "lines": [
@@ -86,7 +86,7 @@
       "allOf": [
         {"if": {"properties": {"type": {"const": "session.create"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/SessionCreate"}}}},
         {"if": {"properties": {"type": {"const": "input.text.append"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputTextAppend"}}}},
-        {"if": {"properties": {"type": {"const": "input.audio.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/Empty"}}}},
+        {"if": {"properties": {"type": {"const": "input.audio.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputAudioEnd"}}}},
         {"if": {"properties": {"type": {"const": "computer.command.results"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/CommandResults"}}}},
         {"if": {"properties": {"type": {"const": "computer.input.nack"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputNack"}}}},
         {"if": {"properties": {"type": {"enum": ["task.activate", "task.dismiss", "task.finish"]}}}, "then": {"properties": {"data": {"$ref": "#/$defs/TaskAction"}}}},
@@ -122,7 +122,7 @@
       "required": ["type", "id", "session", "ts", "data"]
     },
     "Empty": {
-      "x-events": ["input.audio.end", "live.stop"], "x-direction": "client-to-brain",
+      "x-events": ["live.stop"], "x-direction": "client-to-brain",
       "type": "object", "additionalProperties": false, "properties": {},
       "examples": [{}]
     },
@@ -168,16 +168,30 @@
       },
       "examples": [{"id": 1, "width_pt": 1920, "height_pt": 1080, "scale": 1.25, "origin": [-1920, 0]}]
     },
+    "InputAudioEnd": {
+      "x-events": ["input.audio.end"], "x-direction": "client-to-brain", "x-swift": "InputAudioEnd",
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "pointer": {"$ref": "#/$defs/Pointer"},
+        "recording_id": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Opaque token for matching an on-device transcription fallback to this recording."},
+        "expected_task_id": {"type": "string", "description": "Task ID when recording started. An empty string requires an idle session. Discard the recording if the target changed."}
+      },
+      "examples": [{}, {"pointer": {"x": 10, "y": 20}, "expected_task_id": "3", "recording_id": "r1"}]
+    },
     "InputTextAppend": {
       "x-events": ["input.text.append"], "x-direction": "client-to-brain", "x-swift": "InputTextAppend",
       "type": "object", "required": ["text"], "additionalProperties": false,
       "properties": {
         "text": {"type": "string"},
+        "expected_task_id": {"type": "string", "description": "Task ID the user meant to update. An empty string requires an idle session. Omit for older clients."},
+        "recording_id": {"type": "string", "minLength": 1, "maxLength": 64, "description": "On-device transcripts echo the recording ID of the matching speech_fallback error."},
         "routine_only": {"type": "boolean", "description": "Explicit Run button. Reject if the named routine is absent. Never treat the name as a new planner prompt."},
         "replay": {"type": "boolean", "description": "true: a History replay. The title may be model text, so the task starts with origin model and is never remembered. Absent or false: typed by the user."},
         "spoken": {"type": "boolean", "description": "true: the app transcribed a push to talk on device after the brain answered error speech_fallback. Handled like the brain's own transcript: noise tags dropped, a stop word stops, the pointer from input.audio.end is kept. Never with replay or routine_only."}
       },
-      "examples": [{"text": "show me a dry run"}, {"text": "show me a dry run", "replay": true}, {"text": "run weekly report", "routine_only": true}, {"text": "open safari", "spoken": true}]
+      "if": {"required": ["recording_id"]},
+      "then": {"required": ["spoken"], "properties": {"spoken": {"const": true}}},
+      "examples": [{"text": "show me a dry run"}, {"text": "show me a dry run", "replay": true}, {"text": "run weekly report", "routine_only": true}, {"text": "open safari", "spoken": true}, {"text": "wait", "spoken": true, "expected_task_id": "3", "recording_id": "r1"}]
     },
     "RoutineStep": {
       "description": "Resolve a role and label in the live table. A type step uses a one-based word in the original request, never an arbitrary command or a field value. A plan step hands off to the normal planner.",
@@ -243,7 +257,13 @@
       "x-events": ["computer.command.results"], "x-direction": "client-to-brain", "x-swift": "CommandResults",
       "type": "object", "required": ["results"], "additionalProperties": false,
       "properties": {"results": {"type": "array", "items": {"$ref": "#/$defs/CommandResult"}}},
-      "examples": [{"results": [{"cmd_id": "0001", "ok": true, "at": 1.25, "observed": {"via": "dry-run", "planned": ["mouse_move 640 360"]}}]}]
+      "examples": [
+        {"results": [{"cmd_id": "0001", "ok": true, "at": 1.25, "observed": {"via": "dry-run", "planned": ["mouse_move 640 360"]}}]},
+        {"results": [{"cmd_id": "0004", "ok": true, "at": 2.75, "observed": {"via": "ax-tab", "tab_selected": "1"}}]},
+        {"results": [{"cmd_id": "0005", "ok": true, "at": 3.25, "observed": {"via": "workspace", "open": "url", "browser": "url"}}]},
+        {"results": [{"cmd_id": "0006", "ok": true, "at": 4.0, "observed": {"via": "pid-events", "browser": "switched"}}]},
+        {"results": [{"cmd_id": "0007", "ok": true, "at": 4.5, "observed": {"via": "pid-events", "browser": "refresh_sent"}}]}
+      ]
     },
     "CommandResult": {
       "x-swift": "CommandResult", "x-direction": "client-to-brain",
@@ -253,8 +273,27 @@
         "ok": {"type": "boolean"},
         "at": {"type": "number", "description": "Client clock (the session ts clock) when the OS event was posted."},
         "error": {"type": "string"},
-        "observed": {"type": "object"}
+        "observed": {"type": "object", "properties": {
+          "browser": {"enum": ["app", "url", "switched", "refresh_sent"], "description": "browser.navigate receipt. The client verifies the URL or selected tab locally. refresh_sent only confirms dispatch to the same tab."},
+          "tab_selected": {"type": "string", "const": "1", "description": "Only after the client verified that the requested tab is selected through AX."}
+        }}
       },
+      "allOf": [{
+        "if": {"required": ["observed"], "properties": {"observed": {"required": ["browser"]}}},
+        "then": {"properties": {
+          "ok": {"const": true}, "error": false,
+          "observed": {
+            "required": ["via"], "properties": {"tab_selected": false},
+            "oneOf": [
+              {"required": ["open"], "properties": {"browser": {"const": "app"}, "via": {"const": "workspace"}, "open": {"const": "app"}}},
+              {"required": ["open"], "properties": {"browser": {"const": "url"}, "via": {"const": "workspace"}, "open": {"const": "url"}}},
+              {"properties": {"browser": {"enum": ["switched", "refresh_sent"]}, "via": {"const": "pid-events"}, "open": false}}
+            ]
+          }
+        }}
+      }],
+      "if": {"required": ["observed"], "properties": {"observed": {"required": ["tab_selected"]}}},
+      "then": {"properties": {"ok": {"const": true}, "observed": {"properties": {"via": {"const": "ax-tab"}}}}},
       "examples": [{"cmd_id": "0002", "ok": false, "at": 2.5, "error": "stale_target"}]
     },
     "InputNack": {
@@ -279,6 +318,10 @@
       "properties": {"confirm_id": {"type": "string"}, "approved": {"type": "boolean"}},
       "examples": [{"confirm_id": "0004", "approved": false}]
     },
+    "Pointer": {
+      "type": "object", "required": ["x", "y"], "additionalProperties": false,
+      "properties": {"x": {"type": "number"}, "y": {"type": "number"}}
+    },
     "ClientState": {
       "x-events": ["client.state"], "x-direction": "client-to-brain", "x-swift": "ClientState",
       "description": "Sent on change. With a target app, frontmost_app is the target's name or null: another app's name is never sent.",
@@ -287,8 +330,7 @@
         "held": {"type": "array", "items": {"type": "string"}},
         "frontmost_app": {"type": ["string", "null"]},
         "frontmost_bundle": {"type": ["string", "null"], "maxLength": 255, "description": "The macOS bundle id of the app frontmost_app names, under the same rule (with a target app, only the target's), and only while key lines go to that app (in Background mode keys go to the app last acted on, which may be behind). The safety gate lets Return in a text area run without asking only in a short list of document and editor apps it names. Absent: unknown."},
-        "pointer": {"type": "object", "required": ["x", "y"], "additionalProperties": false,
-                    "properties": {"x": {"type": "number"}, "y": {"type": "number"}}},
+        "pointer": {"$ref": "#/$defs/Pointer"},
         "drive_consent": {"type": "boolean"},
         "ax_focus": {"type": "object", "required": ["role", "title"], "additionalProperties": false,
                      "description": "The focused element of the target app (the frontmost app without a target): what Space or Return would press. title is its name (title, description, placeholder, help, else its nearest named ancestor); context is the title and text of the dialog around it. Never a value.",
@@ -344,6 +386,14 @@
       },
       "examples": [{"n": 2, "role": "field", "placeholder": "Search", "enabled": false, "x": 10, "y": 20, "w": 200, "h": 24}]
     },
+    "AXTabQueryID": {
+      "description": "A fresh random UUID prefixed with ax_ for a single ax.tab lookup.",
+      "type": "string", "pattern": "^ax_([0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+    },
+    "ShortcutTitle": {
+      "type": "string", "minLength": 1, "maxLength": 100,
+      "not": {"pattern": "^\\s|\\s$|[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]"}
+    },
     "AXResult": {
       "x-events": ["ax.result"], "x-direction": "client-to-brain", "x-swift": "AXResult",
       "type": "object", "required": ["query_id", "elements"], "additionalProperties": false,
@@ -352,9 +402,46 @@
         "app": {"type": ["string", "null"]},
         "elements": {"type": "array", "items": {"$ref": "#/$defs/AXElement"}},
         "windows": {"type": "array", "items": {"$ref": "#/$defs/Rect"}},
-        "frame": {"$ref": "#/$defs/Size"}
+        "frame": {"$ref": "#/$defs/Size"},
+        "tab_status": {"enum": ["found", "selected", "missing", "ambiguous", "unavailable"], "description": "Only for ax.tab. A unique match has one AXTab in frame pixels. Other replies disclose no elements."},
+        "shortcuts": {
+          "description": "Only for ax.shortcuts. Return filtered static command titles for the current target. Exclude recent files, bookmarks and dynamic labels. Return an empty object if unavailable.",
+          "type": "object", "maxProperties": 128,
+          "propertyNames": {"pattern": "^(?:(?:cmd|control|option|shift)\\+){1,4}(?:[a-z0-9]{1,16}|[\\x21-\\x2f\\x3a-\\x40\\x5b-\\x60\\x7b-\\x7e])$", "not": {"pattern": "\\s"}},
+          "additionalProperties": {"$ref": "#/$defs/ShortcutTitle"}
+        }
       },
-      "examples": [{"query_id": "ax_1", "app": "FixtureApp", "elements": [{"role": "button", "title": "Search", "x": 700, "y": 130, "w": 68, "h": 28}], "frame": [1280, 800]}]
+      "dependentSchemas": {
+        "shortcuts": {
+          "properties": {"elements": {"maxItems": 0}, "app": false, "windows": false, "frame": false, "tab_status": false}
+        }
+      },
+      "if": {"required": ["tab_status"]},
+      "then": {
+        "properties": {"query_id": {"$ref": "#/$defs/AXTabQueryID"}},
+        "if": {"properties": {"tab_status": {"enum": ["found", "selected"]}}},
+        "then": {
+          "required": ["frame"],
+          "properties": {"elements": {"minItems": 1, "maxItems": 1, "items": {
+            "required": ["label", "value"],
+            "propertyNames": {"enum": ["role", "label", "value", "x", "y", "w", "h"]},
+            "properties": {
+              "role": {"const": "AXTab"}, "label": {"minLength": 1},
+              "x": {"minimum": 0}, "y": {"minimum": 0}, "w": {"minimum": 1}, "h": {"minimum": 1}
+            }
+          }}},
+          "if": {"properties": {"tab_status": {"const": "selected"}}},
+          "then": {"properties": {"elements": {"items": {"properties": {"value": {"const": "1"}}}}}},
+          "else": {"properties": {"elements": {"items": {"properties": {"value": {"const": "0"}}}}}}
+        },
+        "else": {"properties": {"elements": {"maxItems": 0}}}
+      },
+      "examples": [
+        {"query_id": "ax_1", "app": "FixtureApp", "elements": [{"role": "button", "title": "Search", "x": 700, "y": 130, "w": 68, "h": 28}], "frame": [1280, 800]},
+        {"query_id": "ax_8a756efa161b4728975a8f6adb316180", "tab_status": "found", "elements": [{"role": "AXTab", "label": "Inbox", "value": "0", "x": 14, "y": 80, "w": 89, "h": 31}], "frame": [1280, 800]},
+        {"query_id": "ax_be76a17757014c0d8cd7430ce62ab3fe", "tab_status": "ambiguous", "elements": []},
+        {"query_id": "ax_3", "elements": [], "shortcuts": {"cmd+s": "保存", "cmd+shift+g": "查找上一个"}}
+      ]
     },
     "AXElements": {
       "x-events": ["ax.elements"], "x-direction": "client-to-brain", "x-swift": "AXElements",
@@ -404,7 +491,14 @@
         "turn": {"type": "string"},
         "frame_seq": {"type": "integer", "minimum": 0}
       },
-      "examples": [{"cmds": [{"cmd_id": "0001", "line": "click 640 360", "seq": 17, "frame_seq": 17, "mode": "dry-run", "target": {"x": 640, "y": 360, "display": 1}}]}]
+      "examples": [
+        {"cmds": [{"cmd_id": "0001", "line": "click 640 360", "seq": 17, "frame_seq": 17, "mode": "dry-run", "target": {"x": 640, "y": 360, "display": 1}}]},
+        {"cmds": [{"cmd_id": "0004", "line": "click 58 95", "frame_seq": 19, "mode": "background", "tab_query_id": "ax_8a756efa161b4728975a8f6adb316180", "target": {"x": 58, "y": 95, "display": 1}}]},
+        {"cmds": [{"cmd_id": "0005", "line": "open \"https://example.org/\"", "frame_seq": 20, "mode": "background", "browser": {"name": "chrome"}}]},
+        {"cmds": [{"cmd_id": "0006", "line": "press control+tab", "frame_seq": 21, "mode": "background", "browser": {"name": "chrome"}}]},
+        {"cmds": [{"cmd_id": "0007", "line": "press cmd+r", "frame_seq": 22, "mode": "background", "browser": {"name": "chrome", "after": "0006"}}]},
+        {"cmds": [{"cmd_id": "0008", "line": "press cmd+s", "frame_seq": 23, "mode": "drive", "shortcut_title": "保存"}]}
+      ]
     },
     "WireCommand": {
       "x-swift": "WireCommand", "x-direction": "brain-to-client",
@@ -419,6 +513,19 @@
                    "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "display": {"$ref": "#/$defs/DisplayId"}}},
         "element": {"type": "object", "required": ["table", "n"], "additionalProperties": false,
                     "properties": {"table": {"type": "string"}, "n": {"type": "integer", "minimum": 1}}},
+        "tab_query_id": {"$ref": "#/$defs/AXTabQueryID", "description": "Only for ax.tab. Revalidate the matching found result and perform a single AX-only action at the tab's frame-pixel centre. Never fall back to input events."},
+        "shortcut_title": {
+          "description": "Only for ax.shortcut. Verify that the enabled menu item with this localized title has the requested shortcut in the current target and focus. On a mismatch return shortcut_unavailable without posting keys.",
+          "$ref": "#/$defs/ShortcutTitle"
+        },
+        "browser": {
+          "description": "Only for browser.navigate. Never downgrade a bound operation to an ordinary open or keypress.",
+          "type": "object", "required": ["name"], "additionalProperties": false,
+          "properties": {
+            "name": {"enum": ["chrome", "safari", "edge", "firefox", "brave", "default"]},
+            "after": {"type": "string", "pattern": "\\S", "description": "For refresh only. The cmd_id of the preceding verified switch in the same browser."}
+          }
+        },
         "ax_only": {"description": "Only with an element line that took the safety gate's fast path: act through AX only. If the element refuses AX focus, refuse the line with `ax_focus_failed` instead of clicking or typing at its centre; the brain checks it the normal way and sends it again without this flag.",
                     "type": "boolean"},
         "confirmed": {"description": "The user said yes to this line (the brain asked first). A client refuses to type into a password field without it, with `secure_field` and nothing typed; the brain then asks and sends the line again with this flag.",
@@ -426,6 +533,40 @@
         "image": {"description": "Only with a `copy X Y W H` line: that region of frame `frame_seq`, cut by the brain, for the client to put on the clipboard.",
                   "type": "object", "required": ["png"], "additionalProperties": false,
                   "properties": {"png": {"type": "string", "description": "base64 PNG"}, "width": {"type": "integer", "minimum": 1}, "height": {"type": "integer", "minimum": 1}}}
+      },
+      "dependentSchemas": {
+        "shortcut_title": {
+          "required": ["mode", "frame_seq"],
+          "properties": {
+            "cmd_id": {"pattern": "\\S"}, "mode": {"enum": ["background", "drive"]}, "frame_seq": {"maximum": 4294967295},
+            "line": {"pattern": "^press [^\\s+#]+(?:\\+[^\\s+#]+)*\\+(?:[^\\s+#]+|\\+)$", "not": {"pattern": "[\\u0000-\\u001f]"}},
+            "tab_query_id": false, "browser": false, "image": false, "element": false, "target": false, "ax_only": false
+          }
+        },
+        "browser": {
+          "required": ["mode", "frame_seq"],
+          "properties": {
+            "cmd_id": {"pattern": "\\S"}, "mode": {"const": "background"}, "frame_seq": {"maximum": 4294967295},
+            "tab_query_id": false, "image": false, "element": false, "target": false, "ax_only": false
+          },
+          "oneOf": [
+            {"properties": {"line": {"const": "open \"浏览器\""}, "browser": {"properties": {"name": {"const": "default"}, "after": false}}}},
+            {"properties": {
+              "line": {"pattern": "^open \"[Hh][Tt][Tt][Pp][Ss]?://[^\\s\"\\\\/?#:@%<>]+(?::[0-9]+)?(?:[/?#][^\\s\"\\\\<>]*)?\"$", "not": {"pattern": "[\\u0000-\\u001f]"}},
+              "browser": {"properties": {"after": false}}
+            }},
+            {"properties": {"line": {"enum": ["press control+tab", "press control+shift+tab"]}, "browser": {"properties": {"name": {"not": {"const": "default"}}, "after": false}}}},
+            {"properties": {"line": {"const": "press cmd+r"}, "browser": {"required": ["after"], "properties": {"name": {"not": {"const": "default"}}}}}}
+          ]
+        }
+      },
+      "if": {"required": ["tab_query_id"]},
+      "then": {
+        "required": ["frame_seq", "mode"],
+        "properties": {
+          "line": {"pattern": "^click [0-9]+ [0-9]+$"}, "frame_seq": {"maximum": 4294967295}, "mode": {"const": "background"},
+          "element": false, "image": false
+        }
       },
       "examples": [{"cmd_id": "0003", "line": "press #2", "seq": 18, "frame_seq": 18, "mode": "background", "element": {"table": "t1", "n": 2}}]
     },
@@ -505,8 +646,8 @@
     "Error": {
       "x-events": ["error"], "x-direction": "brain-to-client", "x-swift": "ErrorEvent",
       "type": "object", "required": ["code", "message"], "additionalProperties": false,
-      "properties": {"code": {"type": "string"}, "message": {"type": "string"}, "speech_fallback": {"type": "boolean"}},
-      "examples": [{"code": "dry_run_only", "message": "a scripted model plans in dry-run only"}, {"code": "audio", "message": "No key for OpenAI speech. See Settings.", "speech_fallback": true}]
+      "properties": {"code": {"type": "string"}, "message": {"type": "string"}, "speech_fallback": {"type": "boolean"}, "recording_id": {"type": "string", "minLength": 1, "maxLength": 64}},
+      "examples": [{"code": "dry_run_only", "message": "a scripted model plans in dry-run only"}, {"code": "audio", "message": "No key for OpenAI speech. See Settings.", "speech_fallback": true, "recording_id": "r1"}]
     },
     "LiveState": {
       "x-events": ["live.state"], "x-direction": "brain-to-client", "x-swift": "LiveState",
@@ -534,10 +675,35 @@
     },
     "AXQuery": {
       "x-events": ["ax.query"], "x-direction": "brain-to-client", "x-swift": "AXQuery",
-      "description": "Only sent to clients whose session.create capabilities include ax.query. The answer holds only the bound target app's elements, or the frontmost app's in a session without a target.",
+      "description": "Ordinary ax.query requests return elements from the bound app or the frontmost app when unbound. A tab lookup also requires ax.tab. Binding the lookup to an open command additionally requires ax.tab.open.",
       "type": "object", "required": ["query_id"], "additionalProperties": false,
-      "properties": {"query_id": {"type": "string"}, "app": {"type": ["string", "null"]}},
-      "examples": [{"query_id": "ax_1"}]
+      "properties": {
+        "query_id": {"type": "string"}, "app": {"type": ["string", "null"]},
+        "tab_label": {"type": "string", "minLength": 1, "pattern": "\\S", "description": "Only with ax.tab in background mode. Look up this user-requested tab without acting."},
+        "shortcuts": {"type": "boolean", "const": true, "description": "Only with ax.shortcuts. Read filtered static menu shortcuts for the current target at the given frame."},
+        "frame_seq": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "open_cmd_id": {"type": "string", "minLength": 1, "pattern": "\\S", "description": "Only with ax.tab.open. The preceding open command's cmd_id. The app field must match the original requested application name."}
+      },
+      "if": {"required": ["shortcuts"]},
+      "then": {
+        "required": ["frame_seq"],
+        "properties": {"app": false, "tab_label": false, "open_cmd_id": false}
+      },
+      "else": {
+        "if": {"anyOf": [{"required": ["tab_label"]}, {"required": ["frame_seq"]}, {"required": ["open_cmd_id"]}]},
+        "then": {
+          "required": ["tab_label", "frame_seq"],
+          "properties": {"query_id": {"$ref": "#/$defs/AXTabQueryID"}, "app": {"type": "string", "minLength": 1, "pattern": "\\S"}},
+          "dependentRequired": {"app": ["open_cmd_id"], "open_cmd_id": ["app"]}
+        }
+      },
+      "examples": [
+        {"query_id": "ax_1"},
+        {"query_id": "ax_2", "app": "飞书"},
+        {"query_id": "ax_3", "shortcuts": true, "frame_seq": 23},
+        {"query_id": "ax_8a756efa161b4728975a8f6adb316180", "tab_label": "Inbox", "frame_seq": 19},
+        {"query_id": "ax_2fe53135ca004ba4af25825dd7d586c6", "tab_label": "字节圈", "frame_seq": 20, "app": "飞书", "open_cmd_id": "c_000000000001"}
+      ]
     }
   }
 }

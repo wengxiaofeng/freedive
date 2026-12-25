@@ -118,12 +118,13 @@ public enum Theme {
 
 /// What the Drop shows. One mapping from protocol labels, in one place.
 public enum BuddyState: String, CaseIterable, Sendable {
-    case idle, listening, thinking, working, waiting, paused, error, done
+    case idle, listening, thinking, watching, working, waiting, paused, error, done
 
     public init(label: String) {
         switch label {
         case "Listening": self = .listening
         case "Thinking": self = .thinking
+        case "Watching": self = .watching
         case "Working": self = .working
         case "Paused": self = .paused
         case "Waiting for you": self = .waiting
@@ -136,6 +137,7 @@ public enum BuddyState: String, CaseIterable, Sendable {
         case .idle: return ""
         case .listening: return "Listening"
         case .thinking: return "Thinking"
+        case .watching: return "Watching"
         case .working: return "Working"
         case .waiting: return "Waiting for you"
         case .paused: return "Paused"

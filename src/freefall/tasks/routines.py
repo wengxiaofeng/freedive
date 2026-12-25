@@ -45,7 +45,11 @@ def _public_line(value: Any, limit: int) -> bool:
 def _search_field(el: dict) -> bool:
     # Unknown focus, a dialog, or a credential-like alias rules out recording
     # the whole task, including its request. Check again against the live field.
-    return SafetyGate.fast_field(el) and (el["role"] == "AXSearchField" or "search" in element_name(el).casefold())
+    return SafetyGate.fast_field(el) and (
+        el["role"] == "AXSearchField"
+        or "search" in element_name(el).casefold()
+        or element_name(el) in {"搜索", "查找", "搜索框", "站内搜索", "搜索栏"}
+    )
 
 
 def _word(request: str, index: int | None) -> str:
@@ -188,7 +192,14 @@ class Recording:
                 if not el or not _search_field(el):
                     self.eligible = False
                     return
-                word = self.request.split().index(cmd.args["text"]) + 1
+                # Spoken Chinese commonly omits the space before a query.
+                # Only an exact search phrase may introduce a word boundary.
+                text = cmd.args["text"]
+                for verb in ("搜索", "查找", "搜一下"):
+                    if self.request.strip().removesuffix("。") == verb + text:
+                        self.request = f"{verb} {text}"
+                        break
+                word = self.request.split().index(text) + 1
                 _word(self.request, word)
             except ValueError:
                 self.eligible = False

@@ -130,12 +130,11 @@ def test_a_done_check_that_times_out_while_held_names_the_hold():
     from test_brain import make
 
     brain, _, _, _ = make('done "saved"\n', max_turns=1, frames_held_max_s=0.2, verify_done=True, dry_run=False)
-    checks = []
 
     def held():
-        # Frames flow while the turn plans; the hold begins before the done check.
-        checks.append(1)
-        return None if len(checks) == 1 else (HELD, brain.clock.now())
+        # A history watcher also checks privacy while planning. Start the
+        # hold at the actual done boundary, regardless of the number of reads.
+        return (HELD, brain.clock.now()) if brain._done_summary is not None else None
 
     brain.frames_held = held
     result = asyncio.run(brain.run("save the note"))

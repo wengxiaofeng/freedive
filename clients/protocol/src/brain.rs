@@ -7,6 +7,8 @@
 //! every example of the spec through [`ClientEvent::decode`] and checks each
 //! type's fields against the schema.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -78,6 +80,9 @@ pub struct SessionCreate {
 #[serde(deny_unknown_fields)]
 pub struct InputTextAppend {
     pub text: String,
+    /// The intended task. An empty string requires an idle session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_task_id: Option<String>,
     /// A History replay: the task starts with origin model, never remembered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay: Option<bool>,
@@ -88,6 +93,22 @@ pub struct InputTextAppend {
     /// not transcribe: handled as speech.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoken: Option<bool>,
+    /// Echo the recording ID when returning an on-device transcript.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputAudioEnd {
+    /// Where the pointer was when the user released the talk keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<Point>,
+    /// The task when recording began. An empty string requires an idle session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -267,6 +288,24 @@ pub struct AxElements {
     pub unchanged: Option<bool>,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TabStatus {
+    Found,
+    Selected,
+    Missing,
+    Ambiguous,
+    Unavailable,
+}
+
+fn shortcut_titles<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<BTreeMap<String, String>>, D::Error> {
+    let titles = BTreeMap::<String, String>::deserialize(de)?;
+    if titles.len() > 128 || !titles.values().all(|title| crate::valid_shortcut_title(title)) {
+        return Err(serde::de::Error::custom("invalid shortcut titles"));
+    }
+    Ok(Some(titles))
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct AxResult {
@@ -278,6 +317,10 @@ pub struct AxResult {
     pub windows: Option<Vec<[i64; 4]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<[u32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_status: Option<TabStatus>,
+    #[serde(default, deserialize_with = "shortcut_titles", skip_serializing_if = "Option::is_none")]
+    pub shortcuts: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -368,7 +411,7 @@ pub struct DrawEvent {
 pub enum ClientEvent {
     SessionCreate(SessionCreate),
     InputTextAppend(InputTextAppend),
-    InputAudioEnd,
+    InputAudioEnd(InputAudioEnd),
     CommandResults(CommandResults),
     InputNack(InputNack),
     TaskActivate(TaskAction),
@@ -406,7 +449,7 @@ impl ClientEvent {
         Ok(match kind {
             ev::SESSION_CREATE => ClientEvent::SessionCreate(d(kind, data)?),
             ev::INPUT_TEXT_APPEND => ClientEvent::InputTextAppend(d(kind, data)?),
-            ev::INPUT_AUDIO_END => d::<Empty>(kind, data).map(|_| ClientEvent::InputAudioEnd)?,
+            ev::INPUT_AUDIO_END => ClientEvent::InputAudioEnd(d(kind, data)?),
             ev::COMMAND_RESULTS => ClientEvent::CommandResults(d(kind, data)?),
             ev::INPUT_NACK => ClientEvent::InputNack(d(kind, data)?),
             ev::TASK_ACTIVATE => ClientEvent::TaskActivate(d(kind, data)?),
@@ -433,7 +476,7 @@ impl ClientEvent {
         match self {
             ClientEvent::SessionCreate(_) => ev::SESSION_CREATE,
             ClientEvent::InputTextAppend(_) => ev::INPUT_TEXT_APPEND,
-            ClientEvent::InputAudioEnd => ev::INPUT_AUDIO_END,
+            ClientEvent::InputAudioEnd(_) => ev::INPUT_AUDIO_END,
             ClientEvent::CommandResults(_) => ev::COMMAND_RESULTS,
             ClientEvent::InputNack(_) => ev::INPUT_NACK,
             ClientEvent::TaskActivate(_) => ev::TASK_ACTIVATE,

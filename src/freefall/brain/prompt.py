@@ -66,7 +66,8 @@ done "summary"            (the whole task is complete)
 {draw}
 How to work:
 - Start with the single most useful command immediately; speed matters.
-- Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot showing the result.
+- Emit only the next few commands you are confident about (normally at most 6), then stop. You will get a fresh screenshot showing the result.
+- Exception for an explicit, fixed sequence of plain arrow keys on one target: if no decision depends on intermediate results, send all requested repetitions together (up to 24 lines total, one press per line). Count the keys before replying. Never batch past a dialog, focus change or a conditional step.
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
 {shortcuts}
 - Click the center of targets. Never guess coordinates outside the screenshot.
@@ -127,9 +128,13 @@ SYSTEM_PROMPT = _platform_prompt()
 
 # With the Freefall app as the client, `open "Name"` opens and switches apps in
 # every mode. The terminal runner has no such command and keeps Spotlight.
-_MAC_SPOTLIGHT_LINE = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps."""
+_MENU_SHORTCUTS = """- For a menu shortcut with Command, Control or Option, write press KEY+KEY "exact menu title" in the app's UI language, e.g. press cmd+s "保存" or press cmd+s "Save". State the intended action. Freefall checks that binding on this app and window before posting. Never split a shortcut across hold and press.
+- End the turn after a shortcut. On the next screen check the expected result and the focused control before typing, submitting or claiming success. If refused or ineffective, switch to visible controls. Never retry the same shortcut to test it."""
 _MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Safari", open "TextEdit", open "Downloads"). Never use Spotlight (cmd+space) or cmd+tab for that: system-wide shortcuts do not reach the app you are working in.
-- Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document."""
+- Prefer visible controls in the current window. Click the control if its shortcut is unknown, disabled or has another meaning. Never click the system menu bar in Drive.
+- In a Save dialog choose the destination by clicking the location control or expanding the dialog, then click the sidebar and target folders. The filename field is separate. Check the actual location AND name before clicking Save. Never type a path into the name field or submit at the wrong location.
+- To rename one file in a Finder list, click its name, press return, type the new base name, then press return to commit. Check the next frame for changes in sort order before selecting another file.
+- In Numbers select the starting cell once and type a rectangular block using tabs and newlines. Check the next frame for position and values. After partial input do not repeat the block."""
 OPEN_COMMAND_LINE = (
     'open "https://example.com" or open "mailto:user@example.com" (draft only, never sends; encode spaces as %20)\n'
     'open "Name"               (open an app or folder, or switch to an app: open "Safari")\n'
@@ -156,7 +161,7 @@ point "Click the \\"Apply\\" button"   (one short mouse step: click, double clic
 
 
 ELEMENT_PROMPT = """
-Element commands (this turn lists the app's accessibility elements as #N):
+Element commands (only for #N listed on the current screen, never reuse earlier IDs):
 press #N                  (press a button, link, checkbox, tab or menu item; on a text field it focuses it)
 type #N "text"            (focus field #N and type into it)
 focus #N                  (focus element #N)
@@ -259,6 +264,7 @@ def system_prompt(
     platform: str | None = None,
     language: str = "",
     app_client: bool = False,
+    menu_shortcuts: bool = False,
     draw: bool = True,
     draw_visible: bool = False,
 ) -> str:
@@ -269,7 +275,7 @@ def system_prompt(
 
     pointer: add the `point "..."` line. Its instruction carries no
     coordinates, so it reads the same in every space.
-    elements: add the element commands (only when this turn has a table).
+    elements: describe element commands. Each turn lists only currently usable IDs.
     guide: the teaching prompt (Guide mode): say, point and ink only.
     platform: the client's OS (session.create): ctrl shortcuts on windows and
     linux. None: the brain's own OS.
@@ -283,9 +289,10 @@ def system_prompt(
     platform = resolve_platform(platform)
     prompt = _guide_prompt(platform, draw) if guide else _platform_prompt(platform)
     if app_client and not guide and platform == "macos":
-        prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
-            "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
-        )
+        guidance = _MAC_OPEN_LINES + ("\n" + _MENU_SHORTCUTS if menu_shortcuts else "")
+        prompt = prompt.replace(_MAC_SHORTCUTS, guidance).replace("wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1)
+        prompt = prompt.replace("press cmd+l, press return, press cmd+shift+t", "press tab, press return, press down")
+        prompt = prompt.replace("; paste it with press cmd+v", "")
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")
     if space == "norm1000":
@@ -360,6 +367,18 @@ def build_context(
         lines.extend(elements)
     lines.append(f"Held modifiers: {held}")
     lines.append("Confirmed commands: " + ("; ".join(confirmed[-12:]) if confirmed else "none"))
+    # A single ordered key sequence may exceed the normal history tail. Only
+    # plain, acknowledged directions are safe to carry in this compact form.
+    arrows = []
+    for entry in reversed(confirmed[-24:]):
+        m = re.fullmatch(r"press (up|down|left|right) \(ok\)", entry)
+        if not m:
+            break
+        arrows.append(m[1])
+    if len(arrows) > 12:
+        lines.append(
+            f"Latest consecutive arrow receipts ({len(arrows)}, includes the tail above): " + " ".join(reversed(arrows))
+        )
     if feedback:
         lines.append("Feedback: " + " | ".join(feedback[-6:]))
     for h in hints or []:

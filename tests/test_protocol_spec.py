@@ -114,6 +114,215 @@ def test_bad_frames_are_rejected():
     assert errors({"type": "unknown.event", "data": {}})
 
 
+def test_recording_id_requires_a_spoken_reply():
+    data = {"text": "wait", "recording_id": "A"}
+    assert errors(envelope("input.text.append", data))
+    assert errors(envelope("input.text.append", dict(data, spoken=False)))
+    assert not errors(envelope("input.text.append", dict(data, spoken=True)))
+
+
+def test_tab_lookup_and_click_are_an_opt_in_frame_bound_pair():
+    assert "ax.tab" in SPEC["x-capabilities"]
+    query_id = "ax_8a756efa161b4728975a8f6adb316180"
+    query = {"query_id": query_id, "tab_label": "Inbox", "frame_seq": 19}
+    assert not errors(envelope("ax.query", query))
+    for change in ({"query_id": "ax_1"}, {"tab_label": ""}, {"frame_seq": 2**32}, {"frame_seq": -1}):
+        assert errors(envelope("ax.query", query | change))
+    assert errors(envelope("ax.query", {"query_id": query_id, "tab_label": "Inbox"}))
+    assert errors(envelope("ax.query", {"query_id": query_id, "frame_seq": 19}))
+
+    tab = {"role": "AXTab", "label": "Inbox", "x": 14, "y": 80, "w": 89, "h": 31, "value": "0"}
+    result = {"query_id": query_id, "elements": [tab], "tab_status": "found", "frame": [1280, 800]}
+    assert not errors(envelope("ax.result", result))
+    assert not errors(envelope("ax.result", result | {"tab_status": "selected", "elements": [tab | {"value": "1"}]}))
+    for status in ("missing", "ambiguous", "unavailable"):
+        assert not errors(envelope("ax.result", result | {"tab_status": status, "elements": []}))
+        assert errors(envelope("ax.result", result | {"tab_status": status}))
+    assert errors(envelope("ax.result", result | {"tab_status": "unknown"}))
+    for elements in (
+        [],
+        [tab, tab],
+        [tab | {"value": "1"}],
+        [tab | {"role": "AXButton"}],
+        [tab | {"title": "private"}],
+        [tab | {"x": -1}],
+    ):
+        assert errors(envelope("ax.result", result | {"elements": elements}))
+
+    cmd = {"cmd_id": "4", "line": "click 58 95", "frame_seq": 19, "mode": "background", "tab_query_id": query_id}
+    assert not errors(envelope("computer.commands", {"cmds": [cmd]}))
+    for change in ({"mode": "drive"}, {"line": "click 58 95 right"}, {"line": "press a"}, {"tab_query_id": ""}):
+        assert errors(envelope("computer.commands", {"cmds": [cmd | change]}))
+    assert not errors(envelope("computer.commands", {"cmds": [cmd | {"target": {"x": 58, "y": 95}}]}))
+    ack = {"cmd_id": "4", "ok": True, "at": 2.75, "observed": {"via": "ax-tab", "tab_selected": "1"}}
+    assert not errors(envelope("computer.command.results", {"results": [ack]}))
+    assert errors(envelope("computer.command.results", {"results": [ack | {"ok": False}]}))
+    for observed in ({"tab_selected": True}, {"tab_selected": "1", "via": "pid-events"}):
+        assert errors(envelope("computer.command.results", {"results": [ack | {"observed": observed}]}))
+
+
+def test_tab_open_binding_requires_both_fields_without_changing_plain_queries():
+    assert "ax.tab.open" in SPEC["x-capabilities"]
+    plain = {"query_id": "ax_1"}
+    for app in ({}, {"app": None}, {"app": "飞书"}):
+        assert not errors(envelope("ax.query", plain | app))
+    bare = {"query_id": "ax_8a756efa161b4728975a8f6adb316180", "tab_label": "字节圈", "frame_seq": 19}
+    bound = bare | {"open_cmd_id": "3", "app": "飞书"}
+    assert not errors(envelope("ax.query", bare))
+    assert not errors(envelope("ax.query", bound))
+    assert errors(envelope("ax.query", bare | {"app": None}))
+    assert errors(envelope("ax.query", plain | {"open_cmd_id": None}))
+    assert errors(envelope("ax.query", {"query_id": bare["query_id"], "app": "飞书", "open_cmd_id": "3"}))
+    for key in ("app", "open_cmd_id", "tab_label", "frame_seq"):
+        partial = bound.copy()
+        del partial[key]
+        assert errors(envelope("ax.query", partial))
+        for value in (None, "", "   ", False):
+            assert errors(envelope("ax.query", bound | {key: value}))
+
+
+def test_shortcut_lookup_is_limited_to_the_client_target_and_only_returns_filtered_bindings():
+    assert "ax.shortcuts" in SPEC["x-capabilities"]
+    query = {"query_id": "ax_3", "frame_seq": 23, "shortcuts": True}
+    assert not errors(envelope("ax.query", query))
+    assert errors(envelope("ax.query", {"query_id": "ax_3", "shortcuts": True}))
+    for field in ("app", "open_cmd_id", "tab_label"):
+        for value in (None, "other"):
+            assert errors(envelope("ax.query", query | {field: value}))
+    for value in (False, None, 1, "true", {}):
+        assert errors(envelope("ax.query", query | {"shortcuts": value}))
+    for seq in (None, -1, 2**32, False):
+        assert errors(envelope("ax.query", query | {"frame_seq": seq}))
+
+    result = {"query_id": "ax_3", "elements": [], "shortcuts": {"cmd+s": "存储…", "cmd+shift+g": "查找上一个"}}
+    assert not errors(envelope("ax.result", result))
+    assert not errors(envelope("ax.result", result | {"shortcuts": {}}))
+    for change in (
+        {"app": None},
+        {"app": "FixtureApp"},
+        {"frame": [1280, 800]},
+        {"windows": []},
+        {"tab_status": "unavailable", "query_id": "ax_8a756efa161b4728975a8f6adb316180"},
+        {"elements": [{"role": "button", "x": 1, "y": 2, "w": 3, "h": 4}]},
+    ):
+        assert errors(envelope("ax.result", result | change))
+    for shortcuts in (None, [], False, {"a": "Save"}, {"cmd+s\n": "Save"}, {"text + s": "Save"}):
+        assert errors(envelope("ax.result", result | {"shortcuts": shortcuts}))
+    for title in (False, None, "", "\tA", "a ", "a\nb", "a\u2028b", "文" * 101):
+        assert errors(envelope("ax.result", result | {"shortcuts": {"cmd+s": title}}))
+    bulk = {
+        f"{modifier}+{key}": "Save"
+        for modifier in ("cmd", "control", "option", "cmd+shift")
+        for key in "abcdefghijklmnopqrstuvwxyz123456"
+    }
+    assert not errors(envelope("ax.result", result | {"shortcuts": bulk}))
+    assert errors(envelope("ax.result", result | {"shortcuts": bulk | {"cmd+9": "Save"}}))
+
+
+def test_menu_shortcut_binds_only_a_live_key_chord_to_a_single_line_title():
+    assert "ax.shortcut" in SPEC["x-capabilities"]
+    cmd = dict(cmd_id="8", line="press cmd+shift+g", mode="background", frame_seq=23, shortcut_title="前往文件夹…")
+
+    def invalid(request):
+        return errors(envelope("computer.commands", {"cmds": [request]}))
+
+    assert not invalid(cmd)
+    assert not invalid(cmd | dict(mode="drive", shortcut_title="Go to Folder…", confirmed=True))
+    assert not invalid(cmd | dict(line="press cmd++", shortcut_title="Zoom In"))
+    assert not invalid(cmd | dict(shortcut_title="文" * 100))
+    for title in (None, False, "", " Save", "保存　", "a\nb", "a\u2028b", "a\x7fb", "a\x85b", "文" * 101):
+        assert invalid(cmd | dict(shortcut_title=title))
+    for key in ("mode", "frame_seq"):
+        assert invalid({k: v for k, v in cmd.items() if k != key})
+    for line in ("press #1", "press g", "press cmd++s", "press cmd+s\n", "click 1 2", 'press cmd+s "Save"'):
+        assert invalid(cmd | dict(line=line))
+    for change in (
+        dict(mode="dry-run"),
+        dict(mode="guide"),
+        dict(frame_seq=2**32),
+        dict(line="press cmd+r", browser={"name": "chrome", "after": "7"}),
+        dict(image={"png": "aGk="}),
+        dict(element={"table": "t1", "n": 1}),
+        dict(target={"x": 1, "y": 2}),
+        dict(ax_only=False),
+    ):
+        assert invalid(cmd | change)
+
+
+def test_browser_navigation_is_opt_in_frame_bound_and_constrained_to_the_intended_command():
+    assert "browser.navigate" in SPEC["x-capabilities"]
+    cmd = dict(
+        cmd_id="5", line='open "https://example.org/"', mode="background", frame_seq=20, browser={"name": "chrome"}
+    )
+
+    def invalid(request):
+        return errors(envelope("computer.commands", {"cmds": [request]}))
+
+    default = {"name": "default"}
+    assert not invalid(cmd | dict(line='open "浏览器"', browser=default))
+    assert not invalid(cmd | dict(line='open "HTTPS://example.org:8080/search?q=NYC+weather"'))
+    assert invalid(cmd | dict(line='open "浏览器"'))
+    for name in ("chrome", "safari", "edge", "firefox", "brave", "default"):
+        assert not invalid(cmd | dict(browser={"name": name}))
+        assert not invalid(cmd | dict(browser={"name": name}, line='open "http://example.org/"'))
+    for key in ("frame_seq", "mode"):
+        assert invalid({k: v for k, v in cmd.items() if k != key})
+    for change in (
+        dict(cmd_id=""),
+        dict(mode="drive"),
+        dict(frame_seq=2**32),
+        dict(tab_query_id="ax_8a756efa161b4728975a8f6adb316180"),
+        dict(image={"png": "aGk="}),
+        dict(element={"table": "t1", "n": 1}),
+        dict(target={"x": 1, "y": 2}),
+        dict(ax_only=False),
+    ):
+        assert invalid(cmd | change)
+    for name in (None, {}, {"name": "other"}, {"name": "chrome", "after": "4"}, {"name": "edge", "extra": 1}):
+        assert invalid(cmd | dict(browser=name))
+    for line in (
+        'open "file:///tmp/test"',
+        'open "https:///"',
+        'open "https://user@example.org/"',
+        'open "https://a/"\n',
+        'open "Chrome"',
+        "press cmd+w",
+    ):
+        assert invalid(cmd | dict(line=line))
+    for line in ("press control+tab", "press control+shift+tab"):
+        assert not invalid(cmd | dict(line=line))
+        assert invalid(cmd | dict(line=line, browser=default))
+        assert invalid(cmd | dict(line=line, browser={"name": "chrome", "after": "4"}))
+    refresh = cmd | dict(line="press cmd+r")
+    assert invalid(refresh)
+    assert not invalid(refresh | dict(browser={"name": "chrome", "after": "4"}))
+    assert invalid(refresh | dict(browser=default | {"after": "4"}))
+    for after in (None, "", "   ", False):
+        assert invalid(refresh | dict(browser={"name": "chrome", "after": after}))
+
+
+def test_browser_receipts_distinguish_open_switch_and_refresh_without_changing_ordinary_results():
+    def invalid(observed, **kwargs):
+        ack = dict(cmd_id="5", ok=True, at=3.25, observed=observed) | kwargs
+        return errors(envelope("computer.command.results", {"results": [ack]}))
+
+    assert not invalid({"via": "workspace", "open": "url"})
+    for kind in ("url", "app"):
+        receipt = {"via": "workspace", "open": kind, "browser": kind}
+        assert not invalid(receipt)
+        assert invalid(receipt, ok=False)
+        assert invalid(receipt | {"via": "pid-events"})
+        assert invalid(receipt | {"open": "url" if kind == "app" else "app"})
+        assert invalid({"browser": kind, "via": "workspace"})
+    for kind in ("switched", "refresh_sent"):
+        receipt = {"via": "pid-events", "browser": kind}
+        assert not invalid(receipt)
+        assert invalid(receipt | {"open": "app"})
+        assert invalid(receipt | {"via": "workspace"})
+        assert invalid({"browser": kind})
+    assert invalid({"via": "pid-events", "browser": "loaded"})
+
+
 def test_media_header_and_modes_match_the_brain():
     media = SPEC["x-media"]
     assert media["header_struct"] == HEADER.format
@@ -396,6 +605,8 @@ def compatible(swift: str, types: set[str] | None) -> bool:
     if types is None:
         return True
     if swift.startswith("["):
+        if swift.startswith("[String:"):
+            return "object" in types
         return "array" in types
     js = SWIFT_JSON.get(swift, "object")
     if js is None:

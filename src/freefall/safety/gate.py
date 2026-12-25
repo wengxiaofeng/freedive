@@ -1744,7 +1744,7 @@ _SENSITIVE_LATIN = (
     "card|karte|karten|carte|tarjeta|cartão|cartao|carta|kaart|karta|karty|"
     "cvv|cvc|csc|cvn|cid|cryptogramme|prüfziffer|pruefziffer|iban|swift|routing|sort code|bank|"
     # codes: OTP, verification, security
-    "code|codice|código|codigo|kod|otp|one-time|one time|einmal|"
+    "codice|código|codigo|kod|otp|one-time|one time|einmal|"
     "verif|bestätig|bestatig|vérif|weryfik|controll|"
     "secur|sécur|segur|sicher|sicur|beveilig|bezpiecz|"
     "token|secret|geheim|segredo|secreto|private|privat|privé|privad|"
@@ -1793,7 +1793,12 @@ _SENSITIVE_OTHER = (
     "카드|코드|비밀번호|암호|사용자|아이디|계좌|이메일|메일|전화|휴대|주소|번호|인증|확인|보안|유효|만료|"
     "소유자|명의|복구|시드|문구|비밀"
 )
-SENSITIVE_FIELD = re.compile(rf"{_SENSITIVE_LATIN}|{_SENSITIVE_OTHER}|\b(pin|key|keys|id|ids|dob|otp)\b")
+_SENSITIVE_STEMS = rf"{_SENSITIVE_LATIN}|{_SENSITIVE_OTHER}|\b(pin|key|keys|id|ids|dob|otp)\b"
+SENSITIVE_FIELD = re.compile(rf"code|{_SENSITIVE_STEMS}")
+_SENSITIVE_QUERY = re.compile(_SENSITIVE_STEMS)
+# Only whole lexical words in a literal search. A field called CodeX may
+# still be an OTP box, and a query like CODEABCD may contain an actual code.
+_PUBLIC_CODE_WORD = re.compile(r"(?<![a-z])(?:codex|codecs?)(?![a-z])")
 # Actions that ask every time, even with confirmations off (the Freefall
 # lead's rule): entering credentials, signing, and paying. Matched on every
 # `readings()` copy of the names of what the action lands on (the element,
@@ -2232,6 +2237,23 @@ def fast_name_ok(text: str) -> bool:
     fewer than two letters, letters from a script the lists do not cover,
     Latin mixed with Cyrillic or Greek (Сard with a Cyrillic С), a risk word
     or a sensitive stem in any reading."""
+    return _safe_short_text(text, SENSITIVE_FIELD)
+
+
+def fast_query_ok(text: str) -> bool:
+    """Only for a literal web query, never a field name or control label."""
+    if not _safe_short_text(text, _SENSITIVE_QUERY):
+        return False
+    # Recognize whole words before removing dictation spaces. Stripping
+    # first would merge "Codex CLI" or turn "c o d e x" into a trusted noun.
+    for reading in readings(text):
+        if "code" in re.sub(r"[ _-]", "", _PUBLIC_CODE_WORD.sub("", reading)):
+            return False
+    compact = re.sub(r"[ _-]", "", text)
+    return compact == text or _safe_short_text(compact, _SENSITIVE_QUERY)
+
+
+def _safe_short_text(text: str, sensitive: re.Pattern[str]) -> bool:
     n = normalize(text)
     letters = [ch for ch in n if ch.isalpha()]
     if len(letters) < 2 or any(unicodedata.category(ch) == "Nd" for ch in n):
@@ -2247,7 +2269,7 @@ def fast_name_ok(text: str) -> bool:
         return False
     if risky(text):
         return False
-    return not any(SENSITIVE_FIELD.search(r) for r in readings(text))
+    return not any(sensitive.search(r) for r in readings(text))
 
 
 def plain_line(text: str) -> bool:

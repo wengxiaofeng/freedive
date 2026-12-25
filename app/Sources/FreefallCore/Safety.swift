@@ -200,13 +200,49 @@ public enum PointerTolerance: String, CaseIterable, Codable, Sendable {
     }
 }
 
-/// Stale-target check (PROTOCOL.md "Ordering and freshness"): drop a command
-/// whose frame is older than `staleMs` when the screen changed since.
+/// Local-only map of changed samples. Two animated corners must not make the
+/// entire rectangle between them unsafe. Stores no pixel values or text.
+public struct FrameChanges: Equatable, Sendable {
+    public static let columns = 256, rows = 160
+    private var words = [UInt64](repeating: 0, count: columns * rows / 64)
+
+    public init() {}
+
+    public mutating func mark(_ index: Int) {
+        guard (0..<(Self.columns * Self.rows)).contains(index) else { return }
+        words[index >> 6] |= 1 << (index & 63)
+    }
+
+    func touches(_ point: (x: Int, y: Int), radius: Int, mapping: Mapping, minimum: Int) -> Bool {
+        guard mapping.shotW > 0, mapping.shotH > 0, (0..<mapping.shotW).contains(point.x),
+              (0..<mapping.shotH).contains(point.y) else { return true }
+        let left = max(0, point.x - radius) * Self.columns / mapping.shotW
+        let right = min(Self.columns - 1, (point.x + radius) * Self.columns / mapping.shotW)
+        let top = max(0, point.y - radius) * Self.rows / mapping.shotH
+        let bottom = min(Self.rows - 1, (point.y + radius) * Self.rows / mapping.shotH)
+        guard left <= right, top <= bottom else { return true }
+        var count = 0
+        for row in top...bottom {
+            for column in left...right {
+                let index = row * Self.columns + column
+                if words[index >> 6] & (1 << (index & 63)) != 0 {
+                    count += 1
+                    if count >= minimum { return true }
+                }
+            }
+        }
+        return false
+    }
+}
+
+/// Keep exact local change footprints alongside the coarse wire rectangles.
 public struct FrameHistory: Sendable {
     public struct Entry: Equatable, Sendable {
         public var seq: UInt32
         public var ts: Double
         public var changedRect: [Int]?
+        var mapping: Mapping?
+        var changes: FrameChanges?
     }
 
     public var staleMs: Double
@@ -218,8 +254,8 @@ public struct FrameHistory: Sendable {
         self.capacity = capacity
     }
 
-    public mutating func record(seq: UInt32, ts: Double, changedRect: [Int]?) {
-        entries.append(Entry(seq: seq, ts: ts, changedRect: changedRect))
+    public mutating func record(seq: UInt32, ts: Double, changedRect: [Int]?, mapping: Mapping? = nil, changes: FrameChanges? = nil) {
+        entries.append(Entry(seq: seq, ts: ts, changedRect: changedRect, mapping: mapping, changes: changes))
         if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
     }
 
@@ -228,17 +264,26 @@ public struct FrameHistory: Sendable {
     /// True when the command written against `seq` should be dropped. `point`
     /// is the command's target in frame pixels; when given, only changes that
     /// touch a small box around it count.
-    public func isStale(seq: UInt32?, now: Double, point: (x: Int, y: Int)? = nil, radius: Int = 48) -> Bool {
-        guard let seq, let base = entries.first(where: { $0.seq == seq }) else { return false }
-        guard (now - base.ts) * 1000 > staleMs else { return false }
-        let later = entries.filter { $0.seq > seq }
-        guard !later.isEmpty else { return false }
-        guard let p = point else { return true }
-        for e in later {
+    public func isStale(seq: UInt32?, now: Double, point: (x: Int, y: Int)? = nil, radius: Int = 48,
+                        checkMotion: Bool = false) -> Bool {
+        guard let seq else { return false }
+        guard let base = entries.first(where: { $0.seq == seq }) else { return true }
+        let old = (now - base.ts) * 1000 > staleMs
+        for e in entries where e.seq > seq {
+            if e.mapping != base.mapping { return true }
+            guard old || checkMotion else { continue }
+            guard let p = point else { return true }
+            if let changes = e.changes, let mapping = e.mapping {
+                // A moved control matters even within the usual grace period.
+                // A single noisy sample nearby is not a moving button.
+                if changes.touches(p, radius: old ? radius : 12, mapping: mapping, minimum: old ? 1 : 3) { return true }
+                continue
+            }
             guard let r = e.changedRect else { return true }  // unknown region: assume it changed
             if r.isEmpty { continue }  // heartbeat: nothing changed since the previous frame
             guard r.count == 4 else { return true }
-            let hit = p.x + radius >= r[0] && p.x - radius <= r[0] + r[2] && p.y + radius >= r[1] && p.y - radius <= r[1] + r[3]
+            let margin = old ? radius : 12
+            let hit = p.x + margin >= r[0] && p.x - margin <= r[0] + r[2] && p.y + margin >= r[1] && p.y - margin <= r[1] + r[3]
             if hit { return true }
         }
         return false

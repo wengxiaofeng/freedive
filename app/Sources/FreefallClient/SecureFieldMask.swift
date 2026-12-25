@@ -254,8 +254,16 @@ public final class SecureFieldMask: @unchecked Sendable {
     /// app cannot stall capture. Never set on the system-wide element: that
     /// would change it for every AX call in the app.
     static let messagingTimeout: Float = 0.08
-    /// The longest a frame waits for the focused-element answer.
-    static let focusWait = 0.1
+    // An app can serialize AX with its editor transition. A private capture
+    // must allow the same single read as the input guard, or it can revoke
+    // an in-flight edit while the guard is still awaiting its answer.
+    static let appFocusTimeout: Float = 0.2
+    static func focusBudget(_ scope: Scope) -> Double {
+        switch scope {
+        case .screen: return 0.1
+        case .app: return Double(appFocusTimeout) + 0.02
+        }
+    }
     private static let prober = Prober()
 
     /// The Accessibility reads the probe makes, as closures so every answer
@@ -324,10 +332,18 @@ public final class SecureFieldMask: @unchecked Sendable {
         case .failed(let e): focus = .failed(e)
         }
         if fallback, case .absent = focus { return .unknown }
-        if case .value(let e) = focus { ax.setTimeout(e) }
+        var probe = ax
+        if case .value(let e) = focus {
+            ax.setTimeout(e)
+            // Resolve the top role once per frame. If the field disappeared
+            // between two reads, a second answer must not erase the error.
+            let role = ax.role(e)
+            if case .failed(let error) = role { return error == .apiDisabled ? .noAccess : .unknown }
+            probe.role = { ax.same($0, e) ? role : ax.role($0) }
+        }
         let field: FocusedField
-        switch webFocus(focus, ax) {
-        case .element(let resolved): field = classify(focus: resolved, role: ax.role, subrole: ax.subrole, frame: ax.frame)
+        switch webFocus(focus, probe) {
+        case .element(let resolved): field = classify(focus: resolved, role: probe.role, subrole: ax.subrole, frame: ax.frame)
         case .page(let page):
             ax.onPage(page)
             field = .webArea(page: ax.identity(page))
@@ -682,15 +698,24 @@ public final class SecureFieldMask: @unchecked Sendable {
     /// An element's identity across reads: CFHash agrees with CFEqual.
     static func identity(_ el: AXUIElement) -> Int { Int(truncatingIfNeeded: CFHash(el)) }
 
-    /// The live probe: the focused application's focus on the whole screen,
-    /// the shared app's focus in Private mode, at most `focusWait` seconds.
+    static let appFocusAX: AXOps<AXUIElement> = {
+        var ax = liveAX
+        ax.setTimeout = { AXUIElementSetMessagingTimeout($0, appFocusTimeout) }
+        return ax
+    }()
+
+    /// Every frame requires its own answer. No previous verdict or focus
+    /// is reused after a timeout, even during an input operation.
     static func probeFocused(_ scope: Scope) -> FocusedField {
-        prober.run(limit: focusWait) {
+        prober.run(limit: focusBudget(scope)) {
             switch scope {
-            case .screen(let front): if let front { enableManualAccessibility(pid: front) }
-            case .app(let pid): enableManualAccessibility(pid: pid)
+            case .screen(let front):
+                if let front { enableManualAccessibility(pid: front) }
+                return focusedField(scope, liveAX)
+            case .app(let pid):
+                enableManualAccessibility(pid: pid)
+                return focusedField(scope, appFocusAX)
             }
-            return focusedField(scope, liveAX)
         }
     }
 

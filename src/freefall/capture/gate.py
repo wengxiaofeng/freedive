@@ -33,35 +33,57 @@ def encode_jpeg(img: Image.Image, quality: int = 70) -> bytes:
     return buf.getvalue()
 
 
-def thumbnail(img: Image.Image) -> Image.Image:
-    return img.convert("L").resize(THUMB, Image.Resampling.BILINEAR)
+def thumbnail(img: Image.Image, *, color: bool = False) -> Image.Image:
+    return img.convert("RGB" if color else "L").resize(THUMB, Image.Resampling.BILINEAR)
 
 
 def diff_score(a: Image.Image | None, b: Image.Image) -> float:
-    """Mean absolute difference of two gray thumbnails, 0..255. None -> 255."""
+    """Largest mean absolute channel difference, 0..255. None -> 255."""
     if a is None:
         return 255.0
-    return float(ImageStat.Stat(ImageChops.difference(a, b)).mean[0])
+    return max(ImageStat.Stat(ImageChops.difference(a, b)).mean)
 
 
 class ChangeGate:
     """Keep a frame when it differs enough from the last kept frame, or when
     `heartbeat_s` has passed so the model never works from a stale view."""
 
-    def __init__(self, threshold: float = 1.5, heartbeat_s: float = 2.0):
+    def __init__(self, threshold: float = 1.5, heartbeat_s: float = 2.0, *, color: bool = False):
         self.threshold = threshold
         self.heartbeat_s = heartbeat_s
+        self.color = color
+        self.last_detail: Image.Image | None = None
         self.last_thumb: Image.Image | None = None
         self.last_kept_t: float | None = None
 
     def check(self, img: Image.Image, t: float) -> tuple[bool, bool, float]:
         """Return (keep, changed, score)."""
-        th = thumbnail(img)
+        th = thumbnail(img, color=self.color)
         score = diff_score(self.last_thumb, th)
-        changed = score >= self.threshold
+        grid = detail_grid(img) if self.color else None
+        changed = score >= self.threshold or (grid is not None and dense_change(self.last_detail, grid))
         heartbeat = self.last_kept_t is None or (t - self.last_kept_t) >= self.heartbeat_s
         keep = changed or heartbeat
         if keep:
+            self.last_detail = grid
             self.last_thumb = th
             self.last_kept_t = t
         return keep, changed, score
+
+
+def detail_grid(img: Image.Image) -> Image.Image:
+    """One color cell per four screen pixels on each axis."""
+    return img.resize((max(1, img.width // 4), max(1, img.height // 4)), Image.Resampling.BOX).convert("RGB")
+
+
+def dense_change(a: Image.Image | None, b: Image.Image) -> bool:
+    """Pick up small status lights without treating a blinking caret as an alert."""
+    if a is None or a.size != b.size:
+        return True
+    r, g, blue = ImageChops.difference(a, b).split()
+    diff = ImageChops.lighter(ImageChops.lighter(r, g), blue)
+    # Average the actual strongest-channel delta over roughly 12x12px.
+    # With the cutoff, a 2px black caret cannot fill a tile.
+    mask = diff.point([0] * 55 + [255] * 201)
+    tiles = mask.resize((max(1, b.width // 3), max(1, b.height // 3)), Image.Resampling.BOX)
+    return tiles.getextrema()[1] >= 142

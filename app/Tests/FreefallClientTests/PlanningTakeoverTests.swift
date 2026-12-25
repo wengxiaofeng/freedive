@@ -4,6 +4,26 @@ import Testing
 @testable import FreefallCore
 
 @Suite struct PlanningTakeoverTests {
+    @MainActor @Test func codexKeepsDriveTakeoverAndDoubleEscapeInEveryMode() {
+        for mode in InputMode.allCases {
+            var cfg = SessionConfig()
+            cfg.captureEnabled = false
+            cfg.mode = mode
+            let s = ClientSession(config: cfg)
+            defer { s.close() }
+            s.handle(Envelope(type: EventType.sessionCreated, ts: 0, data: ["session": "s", "provider": "chatgpt:"]))
+            s.handle(Envelope(type: EventType.labelUpdated, ts: 0, data: ["label": "Thinking"]))
+            let tap = UserInputTap(clock: s.clock)
+            tap.agentBusy = { s.acceptsTakeover }
+            tap.onDecision = { d, _ in s.userInput(d) }
+            let control = ObservedInput(kind: .flagsChanged, time: 1, flags: 1 << 18)
+            #expect(tap.handle(control) == (mode == .drive || mode == .dryRun ? .interrupt : .ignore))
+            tap.handle(ObservedInput(kind: .keyDown, keyCode: 53, time: 2))
+            #expect(tap.handle(ObservedInput(kind: .keyDown, keyCode: 53, time: 2.2)) == .killAll)
+            #expect(s.stopped)
+        }
+    }
+
     @MainActor @Test func stopPendingPlanningBeforeTheFirstCommand() {
         var cfg = SessionConfig()
         cfg.mode = .drive

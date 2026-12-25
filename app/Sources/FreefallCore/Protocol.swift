@@ -245,6 +245,58 @@ public struct LiveActivity: Codable, Equatable, Sendable {
 public struct AXQuery: Codable, Equatable, Sendable {
     public var query_id: String
     public var app: String?
+    /// Only with ax.tab. Resolve one tab in the requested frame.
+    public var tab_label: String?
+    public var frame_seq: UInt32?
+    /// Only with ax.tab.open. Bind app to the preceding open command.
+    public var open_cmd_id: String?
+    /// Only with ax.shortcuts. Query the current target's static menu commands.
+    public var shortcuts: Bool?
+}
+
+extension AXQuery {
+    public init(queryID: String, app: String? = nil, tabLabel: String? = nil, frameSeq: UInt32? = nil,
+                openCmdID: String? = nil, shortcuts: Bool? = nil) {
+        query_id = queryID
+        self.app = app
+        tab_label = tabLabel
+        frame_seq = frameSeq
+        open_cmd_id = openCmdID
+        self.shortcuts = shortcuts
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        query_id = try c.decode(String.self, forKey: .query_id)
+        // Reject a partial request before it can become an ordinary AX read.
+        if c.contains(.shortcuts) {
+            guard try c.decode(Bool.self, forKey: .shortcuts),
+                  !c.contains(.app), !c.contains(.tab_label), !c.contains(.open_cmd_id) else {
+                throw DecodingError.dataCorruptedError(forKey: .shortcuts, in: c, debugDescription: "Invalid shortcut query")
+            }
+            frame_seq = try c.decode(UInt32.self, forKey: .frame_seq)
+            shortcuts = true
+            return
+        }
+        // A partial or null tab request must never become a broad AX read.
+        guard c.contains(.tab_label) || c.contains(.frame_seq) || c.contains(.open_cmd_id) else {
+            app = try c.decodeIfPresent(String.self, forKey: .app)
+            return
+        }
+        func nonblank(_ key: CodingKeys) throws -> String {
+            let value = try c.decode(String.self, forKey: key)
+            guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw DecodingError.dataCorruptedError(forKey: key, in: c, debugDescription: "Empty tab query field")
+            }
+            return value
+        }
+        tab_label = try nonblank(.tab_label)
+        frame_seq = try c.decode(UInt32.self, forKey: .frame_seq)
+        if c.contains(.app) || c.contains(.open_cmd_id) {
+            app = try nonblank(.app)
+            open_cmd_id = try nonblank(.open_cmd_id)
+        }
+    }
 }
 
 /// One actionable element, frame in screenshot pixels of the latest frame.
@@ -293,7 +345,18 @@ public struct AXElementInfo: Codable, Equatable, Sendable {
     }
 }
 
+private func validShortcutTitle(_ title: String) -> Bool {
+    (1...100).contains(title.unicodeScalars.count)
+        && title.trimmingCharacters(in: .whitespacesAndNewlines) == title
+        && title.rangeOfCharacter(from: .newlines) == nil
+        && !title.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+}
+
 public struct AXResult: Codable, Equatable, Sendable {
+    private enum CodingKeys: String, CodingKey {
+        case query_id, app, elements, windows, frame, tab_status, shortcuts
+    }
+
     public var query_id: String
     public var app: String?
     public var elements: [AXElementInfo]
@@ -301,12 +364,66 @@ public struct AXResult: Codable, Equatable, Sendable {
     public var windows: [[Int]]?
     /// [width, height] of the frame these pixel coordinates belong to.
     public var frame: [Int]?
-    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil) {
+    /// Only with ax.tab. Found, selected, missing, ambiguous or unavailable.
+    public var tab_status: String?
+    /// Only with ax.shortcuts. Filtered shortcut to static menu title.
+    public var shortcuts: [String: String]?
+    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil,
+                tabStatus: String? = nil, shortcuts: [String: String]? = nil) {
         query_id = queryID
         self.app = app
         self.elements = elements
         self.windows = windows
         self.frame = frame
+        tab_status = tabStatus
+        self.shortcuts = shortcuts
+    }
+
+    // The client filters out private labels before building this result.
+    // Keep the reply separate from ordinary AX data even if a caller mixes them.
+    private static func valid(_ shortcuts: [String: String]) -> Bool {
+        shortcuts.count <= 128 && shortcuts.allSatisfy { combo, title in
+            guard validShortcutTitle(title), combo.utf8.count <= 41, let keys = Keys.parseCombo(combo),
+                  keys.joined(separator: "+") == combo, let key = keys.last, !Keys.isModifier(key),
+                  (2...5).contains(keys.count) else { return false }
+            let modifiers = keys.dropLast()
+            return Set(modifiers).count == modifiers.count
+                && modifiers.allSatisfy { ["cmd", "option", "control", "shift"].contains($0) }
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(query_id, forKey: .query_id)
+        if let shortcuts {
+            // An invalid shortcut response discloses nothing else.
+            try c.encode([AXElementInfo](), forKey: .elements)
+            try c.encode(Self.valid(shortcuts) ? shortcuts : [:], forKey: .shortcuts)
+            return
+        }
+        try c.encode(elements, forKey: .elements)
+        try c.encodeIfPresent(app, forKey: .app)
+        try c.encodeIfPresent(windows, forKey: .windows)
+        try c.encodeIfPresent(frame, forKey: .frame)
+        try c.encodeIfPresent(tab_status, forKey: .tab_status)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        query_id = try c.decode(String.self, forKey: .query_id)
+        elements = try c.decode([AXElementInfo].self, forKey: .elements)
+        if c.contains(.shortcuts) {
+            let values = try c.decode([String: String].self, forKey: .shortcuts)
+            guard elements.isEmpty, c.allKeys.count == 3, Self.valid(values) else {
+                throw DecodingError.dataCorruptedError(forKey: .shortcuts, in: c, debugDescription: "Invalid shortcut result")
+            }
+            shortcuts = values
+            return
+        }
+        app = try c.decodeIfPresent(String.self, forKey: .app)
+        windows = try c.decodeIfPresent([[Int]].self, forKey: .windows)
+        frame = try c.decodeIfPresent([Int].self, forKey: .frame)
+        tab_status = try c.decodeIfPresent(String.self, forKey: .tab_status)
     }
 }
 
@@ -378,10 +495,28 @@ public struct InputTextAppend: Codable, Equatable, Sendable {
     /// The app's on-device transcript of a push to talk the brain could not
     /// transcribe: handled as speech (docs/PROTOCOL.md).
     public var spoken: Bool? = nil
-    public init(text: String, replay: Bool? = nil, spoken: Bool? = nil) {
+    /// Bind a correction to this task. Empty requires an idle session.
+    public var expected_task_id: String? = nil
+    /// Echo the recording for a spoken fallback, even within the same task.
+    public var recording_id: String? = nil
+    public init(text: String, replay: Bool? = nil, spoken: Bool? = nil, expectedTaskID: String? = nil,
+                recordingID: String? = nil) {
         self.text = text
         self.replay = replay
         self.spoken = spoken
+        self.expected_task_id = expectedTaskID
+        self.recording_id = recordingID
+    }
+}
+
+public struct InputAudioEnd: Codable, Equatable, Sendable {
+    public var pointer: ClientState.Point?
+    public var expected_task_id: String?
+    public var recording_id: String?
+    public init(pointer: ClientState.Point? = nil, expectedTaskID: String? = nil, recordingID: String? = nil) {
+        self.pointer = pointer
+        self.expected_task_id = expectedTaskID
+        self.recording_id = recordingID
     }
 }
 
@@ -555,8 +690,36 @@ public struct WireCommand: Codable, Equatable, Sendable {
     /// The user said yes to this line. The client types into a password
     /// field only with it (`secure_field` otherwise).
     public var confirmed: Bool?
+    /// Only with ax.tab. Bind this AX-only click to a single tab lookup.
+    public var tab_query_id: String?
+    /// Only with ax.shortcut. Verify this localized menu title and its
+    /// shortcut in the target app before posting the requested keys.
+    public var shortcut_title: String?
+    /// Only with browser.navigate. A refresh is bound to the preceding verified switch.
+    public struct Browser: Codable, Equatable, Sendable {
+        public enum Name: String, Codable, Sendable {
+            case chrome, safari, edge, firefox, brave, `default`
+        }
+        public let name: Name
+        public let after: String?
+        public init(name: Name, after: String? = nil) {
+            self.name = name
+            self.after = after
+        }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.singleValueContainer()
+            let fields = try c.decode([String: String].self)
+            guard let raw = fields["name"], let name = Name(rawValue: raw),
+                  fields.keys.allSatisfy({ $0 == "name" || $0 == "after" }),
+                  fields["after"]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != true else {
+                throw DecodingError.dataCorruptedError(in: c, debugDescription: "Invalid browser binding")
+            }
+            self.init(name: name, after: fields["after"])
+        }
+    }
+    public var browser: Browser?
     public init(cmdID: String, line: String, frameSeq: UInt32? = nil, mode: String? = nil, element: ElementRef? = nil,
-                axOnly: Bool? = nil, confirmed: Bool? = nil) {
+                axOnly: Bool? = nil, confirmed: Bool? = nil, tabQueryID: String? = nil, shortcutTitle: String? = nil) {
         self.cmd_id = cmdID
         self.line = line
         self.frame_seq = frameSeq
@@ -564,6 +727,37 @@ public struct WireCommand: Codable, Equatable, Sendable {
         self.element = element
         self.ax_only = axOnly
         self.confirmed = confirmed
+        tab_query_id = tabQueryID
+        shortcut_title = shortcutTitle
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cmd_id = try c.decode(String.self, forKey: .cmd_id)
+        line = try c.decode(String.self, forKey: .line)
+        target = try c.decodeIfPresent(Target.self, forKey: .target)
+        mode = try c.decodeIfPresent(String.self, forKey: .mode)
+        image = try c.decodeIfPresent(Picture.self, forKey: .image)
+        frame_seq = try c.decodeIfPresent(UInt32.self, forKey: .frame_seq)
+        element = try c.decodeIfPresent(ElementRef.self, forKey: .element)
+        ax_only = try c.decodeIfPresent(Bool.self, forKey: .ax_only)
+        confirmed = try c.decodeIfPresent(Bool.self, forKey: .confirmed)
+        // An explicit null must not downgrade an AX-only action to a click.
+        if c.contains(.tab_query_id) {
+            tab_query_id = try c.decode(String.self, forKey: .tab_query_id)
+        }
+        // A missing title is a legacy press. An invalid binding must never
+        // turn into an unchecked press, including an explicit JSON null.
+        if c.contains(.shortcut_title) {
+            let title = try c.decode(String.self, forKey: .shortcut_title)
+            guard validShortcutTitle(title) else {
+                throw DecodingError.dataCorruptedError(forKey: .shortcut_title, in: c, debugDescription: "Invalid shortcut title")
+            }
+            shortcut_title = title
+        }
+        if c.contains(.browser) {
+            browser = try c.decode(Browser.self, forKey: .browser)
+        }
     }
 }
 
@@ -701,11 +895,14 @@ public struct ErrorEvent: Codable, Equatable, Sendable {
     /// Push to talk only: the brain could not transcribe the recording, so the
     /// app may transcribe its own copy on device (docs/PROTOCOL.md).
     public var speech_fallback: Bool?
+    /// Echo of input.audio.end. An older brain can omit this.
+    public var recording_id: String?
 
-    public init(code: String, message: String, speech_fallback: Bool? = nil) {
+    public init(code: String, message: String, speech_fallback: Bool? = nil, recording_id: String? = nil) {
         self.code = code
         self.message = message
         self.speech_fallback = speech_fallback
+        self.recording_id = recording_id
     }
 }
 

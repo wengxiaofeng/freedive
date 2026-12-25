@@ -1,4 +1,5 @@
 import Foundation
+import FreefallClient
 import FreefallCore
 import Testing
 @testable import FreefallApp
@@ -54,6 +55,70 @@ private func step(_ id: String, _ line: String) -> Step {
     """
     let tasks = try JSONDecoder().decode([TaskRecord].self, from: Data(json.utf8))
     #expect(tasks.count == 1 && tasks[0].id == "2" && tasks[0].run == nil && tasks[0].steps.count == 1)
+}
+
+@Test(arguments: ["click 58 368", "click 23 367 right", "double 4 8", "press #3", "focus #2"])
+func backgroundClickReceiptOnlyConfirmsDispatch(_ line: String) {
+    let command = WireCommand(cmdID: "c1", line: line, mode: "background")
+    var step = Step(command: command, outcome: ExecOutcome(ok: true, via: "pid-events"))
+    step.app = 42  // Any window could have repainted.
+    step.check = 150
+    #expect(step.ok && step.status == .sent && step.via == "pid-events")
+    #expect(step.text == (line.hasPrefix("double") ? "Double-click sent · unverified" : "Click sent · unverified"))
+}
+
+@Test func clickReceiptKeepsKeyboardAXAndSimulationDistinct() {
+    let key = WireCommand(cmdID: "k", line: "press cmd+f")
+    let shortcut = Step(command: key, outcome: ExecOutcome(ok: true, via: "pid-events"))
+    #expect(shortcut.status == .done && shortcut.text == "Pressed cmd+f")
+    let click = WireCommand(cmdID: "c", line: "click 58 368")
+    let ax = Step(command: click, outcome: ExecOutcome(ok: true, via: "ax-press"))
+    #expect(ax.status == .done && ax.text == "Clicked")
+    let tab = Step(command: click, outcome: ExecOutcome(ok: true, via: "ax-tab", observed: ["tab_selected": "1"]))
+    #expect(tab.status == .done && tab.text == "Tab selected")
+    let ignored = Step(command: click, outcome: ExecOutcome(ok: false, error: "ax_press_unconfirmed", via: "ax-tab"))
+    var restored = ignored.persisted
+    restored.describeClick()
+    #expect(!ignored.ok && ignored.status == .sent && restored == ignored)
+    let uncertain = Step(command: click, outcome: ExecOutcome(ok: false, error: "ax_press_unconfirmed", via: "ax-press"))
+    #expect(!uncertain.ok && uncertain.status == .sent && uncertain.text == "Press sent · unverified")
+    var saved = uncertain.persisted
+    #expect(saved.status == .failed)
+    saved.describeClick()
+    #expect(saved == uncertain)
+    let simulated = Step(command: click, outcome: ExecOutcome(ok: true, via: "dry-run"))
+    #expect(simulated.status == .done && simulated.text == "Simulated click")
+}
+
+@Test func failedClickRecordsOnlySafeDiagnostics() throws {
+    let click = WireCommand(cmdID: "c", line: "click 58 368")
+    let secret = "private-window-title"
+    for (reason, label) in [("stale_target", "Target changed or expired"), ("no_target_app", "No target app found"),
+                            ("off_target_window", "Outside the shared window"), ("unknown", "Action failed")] {
+        var out = ExecOutcome(ok: false, error: reason + ": " + secret, via: "none", observed: ["title": secret])
+        out.localNote = secret
+        let step = Step(command: click, outcome: out)
+        #expect(!step.ok && step.status == .failed && step.text == label)
+        let task = TaskRecord(id: "1", title: "Click", state: "stopped", started: Date(), mode: "background", steps: [step])
+        let data = try #require(HistoryStore.encoded([task], session: "s"))
+        #expect(!String(decoding: data, as: UTF8.self).contains(secret))
+        #expect(HistoryStore.decoded(data).first?.steps.first == step)
+    }
+}
+
+@Test func oldHistorySeparatesClickDispatchFromSuccessAndFailure() throws {
+    let json = """
+    [{"id":"1","title":"Click","state":"stopped","started":700000000,"mode":"background","notes":[],
+      "steps":[{"id":"a","line":"click 58 368","text":"Clicked","status":"done","ok":true,"via":"pid-events","app":42},
+               {"id":"b","line":"click 23 367","text":"Clicked","status":"failed","ok":false,"via":"none"}]}]
+    """
+    let task = try #require(HistoryStore.decoded(Data(json.utf8)).first)
+    #expect(!task.landed && task.steps.map(\.status) == [.sent, .failed])
+    #expect(task.steps.map(\.text) == ["Click sent · unverified", "Action failed"])
+    #expect(task.steps.first?.app == 42)
+    let saved = try #require(HistoryStore.encoded([task], session: "s"))
+    #expect(!String(decoding: saved, as: UTF8.self).contains("\"sent\""))
+    #expect(HistoryStore.decoded(saved).first == task)
 }
 
 @Test func taskHistoryRetainsOnlyNewestFinishedRunsWithoutDroppingPendingRuns() {
@@ -131,4 +196,21 @@ private func step(_ id: String, _ line: String) -> Step {
                             mode: "background", steps: [Step(id: "c_1", line: "type \"lunch with Priya at noon\"", text: "", status: .done)])
     let back = try JSONDecoder().decode([TaskRecord].self, from: try #require(HistoryStore.encoded([record], session: "s")))
     #expect(back[0].title == title && !back[0].titleIsRedacted)
+}
+
+@Test func browserSearchHistoryOmitsTheQueryAndCannotReplayARedactedTitle() {
+    let line = #"open "https://www.baidu.com/s?wd=%E5%A4%A9%E6%B0%94""#
+    var wire = WireCommand(cmdID: "c1", line: line, frameSeq: 1, mode: "background")
+    wire.browser = .init(name: .chrome)
+    for ok in [true, false] {
+        let s = Step(command: wire, outcome: ExecOutcome(ok: ok, via: "workspace"))
+        var tasks: [TaskRecord] = []
+        let entry = TaskUpdated(taskID: "1", state: "active", title: "浏览器搜索（baidu，2 个字符）")
+        TaskBook.update(entry, session: "s", mode: "background", in: &tasks)
+        TaskBook.record(s, session: "s", in: &tasks)
+        #expect(tasks[0].persisted.titleIsRedacted)
+        #expect(tasks[0].persisted.steps[0].line == "open [browser URL]")
+        #expect(!s.text.contains("wd="))
+        #expect(s.ok == ok)
+    }
 }

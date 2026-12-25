@@ -61,6 +61,173 @@ on one side and not here fails the tests.
 - A client without UI denies every `confirm.request`.
 - The brain listens on loopback only unless the user opts into a remote brain.
 
+## Selecting a named background tab
+
+`ax.tab` extends `ax.query` in background mode. The client searches only the
+bound app when sharing one app. For display sharing it checks native tab
+strips of visible apps on that display, with an unobscured tab centre.
+The client must opt in for the
+session. Only a direct local user request can start this exchange.
+Ordinary queries, element tables and clicks keep their
+existing meaning. A brain must never send tab fields to a client that did
+not advertise `ax.tab`.
+
+For a standalone tab lookup, omit both `app` and `open_cmd_id`. A lookup
+following an `open` command also requires the `ax.tab.open` capability.
+Provide the original application name in `app` and that command's `cmd_id`
+in `open_cmd_id`. The client must verify both against the preceding successful
+open and restrict the lookup to that app. Reject missing, null or mismatched
+bindings. Never retry a bound request as a standalone lookup or an ordinary
+AX read. Ordinary queries can still provide `app` without any tab fields.
+
+1. Send `ax.query` with `tab_label`, the current `frame_seq` and a fresh
+   `query_id` made from `ax_` and a random UUID. The lookup performs no input.
+2. Echo the ID in `ax.result`. For one match, return the requested frame's
+   `frame: [width, height]` and just that tab in `elements` with
+   `role: "AXTab"`, `label`, and `x, y, w, h` entirely inside those pixel
+   bounds. An unselected tab has `tab_status: "found"` and
+   `value: "0"`. An already selected tab has `tab_status: "selected"` and
+   `value: "1"`. For `missing`, `ambiguous` or `unavailable`, send `elements: []`.
+3. Only `found` can lead to a command. Send one background `click X Y` with
+   `tab_query_id` set to the lookup's ID. The command's `frame_seq` must
+   reference the same frame or a newer one with the same pixel mapping. Use
+   `X = x + w // 2` and `Y = y + h // 2`. If present, `target.x` and
+   `target.y` must equal those coordinates. The client checks the single-use
+   ID, target, frame, tab and exact centre again before acting through AX.
+   Never post a mouse event for this command.
+4. Acknowledge success with `ok: true`, `observed.via: "ax-tab"` and `observed.tab_selected: "1"`
+   only after AX confirms selection. Stop on an uncertain result. Never
+   retry automatically or convert the command into a plain click.
+
+## Checking menu shortcuts on macOS
+
+Before planning the first action in an app, a brain can ask a client
+advertising `ax.shortcuts` to look up its current target's menu bindings.
+Send `ax.query` with a fresh `query_id`, `shortcuts: true` and the current
+`frame_seq`. Omit `app`, `tab_label` and `open_cmd_id`. Reject malformed
+queries, including false or null, without falling back to a general AX
+query. The lookup performs no input and cannot select another app.
+
+Return `ax.result` with the same `query_id`, `elements: []` and a
+`shortcuts` object mapping at most 128 key combinations to localized
+static command titles. Use an empty object if unavailable. Include no
+other fields. Filter locally before sending. Never return recent files,
+bookmarks, dynamic menu entries or document and window names. Each title
+follows the same rules as `shortcut_title` below.
+
+For example, TextEdit can report the following binding.
+
+```json
+{"query_id": "ax_3", "elements": [], "shortcuts": {"cmd+s": "保存", "cmd+shift+g": "查找上一个"}}
+```
+
+The lookup is a planning hint. Focus or enabled commands may change.
+The Mac client may reuse filtered hints within a task after checking the
+process instance, keyboard layout, window, focus, menu bar and overlays.
+Each query still needs a fresh frame and the usual input and sharing checks.
+An `ax.result` therefore counts a reply, not necessarily a full menu scan.
+The client must independently verify the requested chord at execution time,
+including conflicts with other bindings.
+Only send `WireCommand.shortcut_title` to a macOS client advertising
+`ax.shortcut`. For a planned menu shortcut, send `press KEY+KEY` with
+the expected localized menu title, the command's own `frame_seq` and
+`mode` set to `background` or `drive`. The title is a single line of
+1–100 Unicode scalar values without control characters or surrounding
+whitespace. Omit `target`, `image`, `element`, `ax_only`, `tab_query_id`
+and `browser`. Ordinary commands omit `shortcut_title`.
+
+The client checks the current target application and focus, the menu
+item's title and enabled state, and its key and modifiers immediately
+before posting. Keep the full menu local. The title only constrains the
+key press and grants no permission to invoke a menu item directly.
+Reject malformed bindings, including explicit null. If the shortcut
+cannot be verified, report `shortcut_unavailable` without sending any
+keys. Never strip the binding and retry. The planner can use a visible
+control instead. Successful dispatch still requires checking the
+resulting screen before relying on a change of focus.
+
+## Background browser navigation
+
+Only send `WireCommand.browser` to a client advertising `browser.navigate`
+for a direct local user request. Each command needs `mode: "background"`
+and its own `frame_seq`. Omit `target`, `image`, `element`, `ax_only`,
+`shortcut_title` and `tab_query_id`. The client must reject an invalid or unsupported binding,
+including explicit null, without executing any ordinary open or keypress.
+
+`browser.name` selects `chrome`, `safari`, `edge`, `firefox`, `brave` or the
+system `default`. A successful result echoes the command ID with `ok: true`
+and the following fields in `observed`.
+
+| Command | Binding | `via` | `browser` | `open` |
+|---|---|---|---|---|
+| `open "浏览器"` | `default` | `workspace` | `app` | `app` |
+| Open a quoted HTTP(S) URL | Any supported name | `workspace` | `url` | `url` |
+| `press control+tab` or `press control+shift+tab` | Named browser | `pid-events` | `switched` | Omit |
+| `press cmd+r` | Same named browser and `after` | `pid-events` | `refresh_sent` | Omit |
+
+For `url`, verify the destination locally without returning the address.
+Content may still be loading. Send `switched` only after AX confirms the
+selected tab changed. Only a refresh may carry `browser.after`, which must
+match the preceding verified switch's `cmd_id`. Recheck the selected tab
+before posting the refresh. `refresh_sent` only confirms dispatch to that
+same tab. Stop on uncertainty and never retry automatically.
+
+## Corrections and voice recordings
+
+For a running, user-started Codex task, a new user request can revise the
+current plan. A standalone stop ends it. Replayed titles and routine runs
+do not steer a plan. Clients can attach `expected_task_id` to
+`input.text.append` and `input.audio.end`. Use the task ID when input began,
+or the empty string when idle. The brain discards mismatches. Older clients
+can omit the field.
+
+Use a fresh `recording_id` (1 to 64 characters) on each `input.audio.end`.
+The brain echoes it on a corresponding `error` with `speech_fallback`.
+Only transcribe the matching recording. Send its original task ID and echo
+the error's `recording_id` on the resulting `input.text.append` with
+`spoken: true`. A recording that supplied an ID requires the same ID
+on its single-use reply. Discard late results after a typed correction,
+another recording, a stop or a task change.
+The optional `pointer` records the position when talk was released.
+
+During a user-started Codex plan, the Mac client freezes queued input on
+talk key-down. A queued action that became stale receives a command result
+with `ok: false` and `error: "stale_target"`. Releases still run. The brain
+pauses on the first audio chunk and waits for the transcript or cancellation
+before sending more input. Each overlapping recording owns its own pause.
+
+## Action results and task completion
+
+With the local safety checker, the acting planner uses the command results
+and a fresh post-action frame to judge completion. A `done` emitted alongside
+an action cannot confirm its effect. The next planning turn can use the
+updated screen without repeating the action.
+
+## Read-only screen checks
+
+A request beginning with `/watch`, `/观察` or `持续观察` starts a one-shot
+watch. Clients receive `computer.label.updated` with label `Watching`, then
+one `say` on a match. The existing task limits and stop mechanism apply.
+Watch checks never send `computer.commands`. With Codex, each check runs
+in a separate read-only thread.
+The planner's `recall SEQ` request is local to the brain and cannot be
+submitted as a client action.
+
+An optional `[x,y,width,height]` after the watch prefix selects a rectangle
+in screenshot pixels. The brain sends only that crop to the observer. A change
+in display mapping ends a region watch. The client still shares masked
+screenshots with the brain.
+
+On the local owner's connection a user may append `=> follow-up` to a
+condition. The brain keeps this suffix out of the observer request. A match
+queues a proposal for the owner. No model reply can supply a follow-up.
+Clients advertising `watch.review` receive two transient entries in
+`task.updated.notes` on the queued proposal, `[watch-followup]` and a redacted
+preview. Show these only for approval and strip them before persisting any
+history. Confirm using `input.text.append` with `/continue ID`, or dismiss with
+`/dismiss ID`. Proposals expire on disconnect. The confirmed task still uses
+the usual input safety checks.
+
 ## Saved routines
 
 A client that owns local routines advertises `routines` in `session.create`.

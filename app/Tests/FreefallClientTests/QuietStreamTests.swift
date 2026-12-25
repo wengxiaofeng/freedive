@@ -38,6 +38,75 @@ import Testing
     /// Wait until what the capture queue was given has run.
     func drain(_ c: ScreenCapturer) { c.queue.sync {} }
 
+    @Test func launchGetsNewPixelsEvenOnAnUnchangedDisplay() throws {
+        let (c, box) = try capturer(quiet: 0.02)
+        let pb = try SecureFieldMaskTests.white()
+        c.process(pb, status: .complete, displayTime: nil, captured: c.clock.now())
+        let before = box.frames.count
+        let opened = c.clock.now()
+        c.requestPostOpenFrame(after: opened)
+        drain(c); drain(c)
+        #expect(box.asked == 1 && box.frames.count == before + 1)
+        #expect(try #require(box.frames.last?.captured) >= opened)
+        c.process(pb, status: .complete, displayTime: nil, captured: c.clock.now())
+        #expect(box.frames.count == before + 1)
+    }
+
+    @Test func launchRefreshRespectsHoldsAndDoesNotRaceTheStream() throws {
+        let (c, box) = try capturer(quiet: 0.1, answer: false)
+        let pb = try SecureFieldMaskTests.white()
+        c.requestPostOpenFrame(after: c.clock.now())
+        drain(c)
+        c.lastCallback = c.clock.now()
+        c.process(pb, status: .complete, displayTime: nil, captured: c.lastCallback)
+        box.pending?(pb)
+        drain(c)
+        #expect(box.asked == 1 && box.frames.count == 1)
+        let (held, heldBox) = try capturer(quiet: 0.1)
+        held.secureFields = { _ in .hold(.focusedUnknown) }
+        held.requestPostOpenFrame(after: held.clock.now())
+        drain(held); drain(held)
+        #expect(heldBox.asked == 1 && heldBox.frames.isEmpty)
+        held.stop()
+        held.requestPostOpenFrame(after: held.clock.now())
+        drain(held)
+        #expect(heldBox.asked == 1)
+    }
+
+    @Test func lateEncodingAndIdleCallbacksCannotDelayLaunchRefresh() throws {
+        let (c, box) = try capturer(quiet: 0.02, answer: false)
+        let pb = try SecureFieldMaskTests.white()
+        let opened = c.clock.now()
+        c.process(pb, status: .complete, displayTime: nil, captured: opened - 0.01)
+        #expect(c.lastSent >= opened && box.frames.count == 1)
+        c.requestPostOpenFrame(after: opened)
+        drain(c)
+        #expect(box.asked == 1)
+        c.lastCallback = c.clock.now()
+        c.process(pb, status: .idle, displayTime: nil, captured: opened - 0.01)
+        box.pending?(pb)
+        drain(c)
+        #expect(box.frames.count == 2)
+        #expect(try #require(box.frames.last?.captured) >= opened)
+    }
+
+    @Test func launchDuringAnOlderSnapshotCoalescesIntoOneFreshRequest() throws {
+        let (c, box) = try capturer(quiet: 1.5, answer: false)
+        let pb = try SecureFieldMaskTests.white()
+        c.quietTick()
+        let opened = c.clock.now()
+        c.requestPostOpenFrame(after: opened)
+        drain(c)
+        #expect(box.asked == 1 && box.frames.isEmpty)
+        box.pending?(pb)
+        drain(c)
+        #expect(box.asked == 2 && box.frames.isEmpty)
+        box.pending?(pb)
+        drain(c)
+        #expect(box.frames.count == 1)
+        #expect(try #require(box.frames.last?.captured) >= opened)
+    }
+
     @Test func aSilentStreamGetsAFreshPictureAsAHeartbeat() throws {
         let (c, box) = try capturer(quiet: 1.5)
         let before = c.clock.now()

@@ -1,6 +1,6 @@
 import Foundation
 import FreefallClient
-import FreefallCore
+@testable import FreefallCore
 import Testing
 @testable import FreefallApp
 
@@ -91,6 +91,91 @@ private func watchState(_ mic: FakeMic) -> AppState {
 }
 
 // MARK: - Push to talk
+
+@MainActor @Test func pushToTalkStartsAnOfflineBrainOnlyOnceWithoutRecording() {
+    let mic = FakeMic()
+    let state = watchState(mic)
+    state.session = nil
+    state.status = .off
+    state.autoStartBrain = true
+    var starts = 0
+    state.ensureBrain = { _, _ in starts += 1 }  // stay in startup
+    for _ in 0..<2 {
+        state.startListening()
+        state.stopListening()
+    }
+    #expect(starts == 1 && state.status == .connecting)
+    #expect(state.overlay.model.labelText == "Connecting. Try talking again shortly.")
+    #expect(!state.listening && mic.starts == 0 && mic.stops == 0)
+}
+
+@MainActor @Test func pushToTalkBeforeSessionCreatedNeedsAFreshPress() throws {
+    let mic = FakeMic()
+    let state = watchState(mic)
+    let session = try #require(state.session)
+    state.wire(session)
+    state.status = .connecting
+    state.ensureBrain = { _, _ in Issue.record("The handshake was already in progress.") }
+    state.startListening()
+    state.stopListening()
+    #expect(state.session === session && session.connection.sentEvents == 0)
+    session.events.connected(SessionCreated(session: "ready"))
+    #expect(state.status == .connected && !state.listening && mic.starts == 0)
+
+    state.startListening()
+    mic.emit()
+    #expect(state.listening && mic.starts == 1 && session.connection.sentFrames == 1)
+    state.stopListening()
+    #expect(!state.listening && mic.stops == 1)
+}
+
+@MainActor @Test func pushToTalkLeavesScheduledRecoveryInPlace() throws {
+    let mic = FakeMic()
+    let state = watchState(mic)
+    let session = try #require(state.session)
+    state.wire(session)
+    var retry: DispatchWorkItem?
+    state.scheduleReconnect = { _, work in retry = work }
+    var starts = 0
+    state.ensureBrain = { _, _ in starts += 1 }
+    session.events.disconnected("Lost connection")
+    state.startListening()
+    state.stopListening()
+    #expect(starts == 0 && mic.starts == 0)
+    let work = try #require(retry)
+    work.perform()
+    #expect(starts == 1 && state.status == .connecting)
+}
+
+@MainActor @Test func pushToTalkShowsImmediateStartupFailureWithoutRecording() {
+    let mic = FakeMic()
+    let state = watchState(mic)
+    state.session = nil
+    state.status = .off
+    state.ensureBrain = { _, done in done(.failed("Could not start.")) }
+    state.startListening()
+    #expect(state.status == .unreachable("Could not start."))
+    #expect(state.answerIsProblem && state.answer == "Could not start.")
+    #expect(!state.listening && mic.starts == 0)
+}
+
+@MainActor @Test func stopOrSessionCloseWhileTalkingDiscardsTheRecording() throws {
+    for stop in [true, false] {
+        let mic = FakeMic()
+        let state = watchState(mic)
+        let session = try #require(state.session)
+        state.wire(session)
+        state.startListening()
+        mic.emit()
+        #expect(state.listening && session.connection.sentFrames == 1)
+        if stop { state.stop() } else { session.close() }
+        let messages = session.connection.sentEvents
+        mic.emit()
+        state.stopListening()  // the key comes up after cancellation
+        #expect(!state.listening && mic.stops == 1)
+        #expect(session.connection.sentFrames == 1 && session.connection.sentEvents == messages)
+    }
+}
 
 @MainActor @Test func pushToTalkWarnsWhenNoPCMArrivesAndClearsOnRecovery() {
     let mic = FakeMic()

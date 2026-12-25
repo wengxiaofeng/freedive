@@ -58,6 +58,10 @@ public final class BuddyModel: ObservableObject {
         public var start: Double
         public var pausedFor: Double = 0
         public var hoverStart: Double?
+        /// A skill preview names the whole set of actions. Keep its
+        /// confirmation explicit, including when the CLI is scripted.
+        public static func isSkillPreview(_ summary: String) -> Bool { summary.hasPrefix("技能预览") }
+        var isSkillPreview: Bool { Self.isSkillPreview(summary) }
         public func remaining(at time: Double) -> Double {
             let paused = pausedFor + (hoverStart.map { time - $0 } ?? 0)
             return max(0, total - (time - start - paused))
@@ -183,6 +187,11 @@ public final class BuddyModel: ObservableObject {
         return InjectedInput.shared.posting ? "Freefall was posting input" : nil
     }
 
+    /// Apply the same user-input check to approval controls in the app.
+    public static func canApproveNow(since shown: Double) -> Bool {
+        approvalRefusal(sinceShown: now - shown, injected: liveInjectedReason()) == nil
+    }
+
     /// Why this approval does not count, or nil.
     static func approvalRefusal(sinceShown: Double, injected: String?) -> String? {
         if sinceShown < approveSettle { return "it came less than \(approveSettle) s after the pill appeared" }
@@ -192,7 +201,10 @@ public final class BuddyModel: ObservableObject {
     public func requestConfirm(id: String, summary: String, countdown: Double) {
         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock())
         set(state: .waiting, text: "Waiting for you")
-        Announcer.shared.announce("Freefall wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
+        let message = confirm?.isSkillPreview == true
+            ? "Review the skill. It will be cancelled in \(Int(countdown)) seconds unless approved."
+            : "Freefall wants to \(summary.lowercased()) in \(Int(countdown)) seconds"
+        Announcer.shared.announce(message, high: true)
     }
 
     /// A "no" always counts. A "yes" counts only from the user: never in the
@@ -200,6 +212,8 @@ public final class BuddyModel: ObservableObject {
     public func answerConfirm(_ approved: Bool, source: ConfirmSource = .program) {
         guard let c = confirm else { return }
         if approved {
+            guard c.remaining(at: clock()) > 0 else { answerConfirm(false); return }
+            guard !c.isSkillPreview || source == .click else { return }
             if let why = Self.approvalRefusal(sinceShown: clock() - c.start, injected: injectedReason()) {
                 onLog?("confirmation \(c.id): approval by \(source.rawValue) ignored: \(why)")
                 return
@@ -213,7 +227,7 @@ public final class BuddyModel: ObservableObject {
     }
 
     public func hoverConfirm(_ inside: Bool) {
-        guard var c = confirm else { return }
+        guard var c = confirm, !c.isSkillPreview else { return }
         let t = Self.now
         if inside, c.hoverStart == nil { c.hoverStart = t }
         if !inside, let h = c.hoverStart { c.pausedFor += t - h; c.hoverStart = nil }

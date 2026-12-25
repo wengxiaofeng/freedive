@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TextIO
 
 from . import __version__, app_status
-from .config import Config, ConfigError, load_config, split_spec
+from .config import Config, ConfigError, load_config, split_spec, uses_codex
 from .platforms import THIS_COMPUTER
 
 DEFAULT_PING_MODELS = {
@@ -722,6 +722,11 @@ def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
         return f"{cfg.stt} (scripted, no audio is sent anywhere){lang}", None
     if vendor == "off":
         # Not a problem to fix: typing works, and no audio goes anywhere.
+        if uses_codex(cfg.provider):
+            return (
+                "off (Codex uses local speech by default. Pick a model in Settings > Voice or --stt whisper:small)",
+                None,
+            )
         return (
             "off (your model runs on this computer; pick a speech model here with --stt parakeet:v3 "
             "or Settings > Voice, or set stt to choose a hosted one)",
@@ -767,7 +772,7 @@ def chatgpt_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | 
     from .providers import chatgpt
 
     codex = (find or chatgpt.find_codex)(cfg)
-    selected = split_spec(cfg.provider)[0] in ("chatgpt", "codex")
+    selected = uses_codex(cfg.provider)
     if not codex:
         if chatgpt.ownership_issue():
             line = "Codex CLI lookup skipped (file ownership checks unavailable on this platform)"
@@ -786,7 +791,7 @@ def chatgpt_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | 
     }[state]
     line = f"Codex CLI at {codex}, {words}" + ("; selected" if selected else "; use it with --provider chatgpt:")
     fix = None
-    if selected and state in ("signed-out", "unknown"):
+    if selected and state in ("signed-out", "api-key", "unknown"):
         fix = f"The ChatGPT plan is selected but the Codex CLI is {words}. {chatgpt.SIGN_IN_HINT}"
     return line, fix
 
@@ -949,6 +954,7 @@ async def _run_async(args, cfg: Config) -> int:
     from .act.backend import make_input_backend
     from .act.executor import Executor
     from .brain import Brain, BrainConfig, Printer, timing_table
+    from .brain.observation import watch_condition
     from .capture.backends import make_backend
     from .capture.capturer import Capturer
     from .capture.displays import cursor_position, pick_display
@@ -1014,7 +1020,7 @@ async def _run_async(args, cfg: Config) -> int:
         fps=cfg.fps,
         max_edge=cfg.max_edge,
         jpeg_quality=cfg.jpeg_quality,
-        gate=ChangeGate(cfg.change_threshold, cfg.heartbeat_s),
+        gate=ChangeGate(cfg.change_threshold, cfg.heartbeat_s, color=uses_codex(cfg.provider)),
         on_capture_lost=capture_lost,
     )
     unit = "px" if sys.platform == "win32" else "pt"
@@ -1058,6 +1064,8 @@ async def _run_async(args, cfg: Config) -> int:
             max_turns=cfg.turns_for("drive" if live else "dry-run"),
             max_seconds=cfg.max_seconds,
             max_tokens=cfg.max_tokens,
+            task_max_requests=cfg.task_max_requests,
+            task_max_image_bytes=cfg.task_max_image_bytes,
             frames_per_turn=cfg.frames_per_turn,
             app_response_timeout_s=cfg.app_response_timeout_s,
             coordinate_space=cfg.coordinate_space,
@@ -1097,10 +1105,15 @@ async def _run_async(args, cfg: Config) -> int:
 
     task_text = args.text
     voice_task = None
+    preparing = (args.voice or args.voice_file) and uses_codex(cfg.provider)
     try:
         if args.voice or args.voice_file:
             from .audio.voice import TranscriptionFailed, VoiceDecisionFailed
 
+            if preparing:
+                # Overlap setup with listening. No audio or partial request
+                # goes to the planner as part of prewarming.
+                provider.prepare_task(brain.cfg.planner_prompt(brain.space, pointer=False, elements=False))
             try:
                 task_text = await _voice_start(args, cfg, decider, brain, out)
             except TranscriptionFailed as exc:
@@ -1124,6 +1137,11 @@ async def _run_async(args, cfg: Config) -> int:
         if not task_text:
             out("nothing to do: pass --text or --voice/--voice-file")
             return 2
+        if "=>" in task_text and watch_condition(task_text) is not None:
+            # A one-shot CLI run has no session in which to review a proposal.
+            # Do not store an unapproved suffix in the persistent task database.
+            task_text = task_text.partition("=>")[0].strip()
+            out("Only observing. Use the app to review a follow-up when a watch matches.")
         # The database outlives this process. A new request owns its notes,
         # even if a previous command left an unfinished task active.
         request = tasks.add(task_text, activate=True)
@@ -1144,6 +1162,9 @@ async def _run_async(args, cfg: Config) -> int:
             monitor.stop()
         if voice_task:
             voice_task.cancel()
+            await asyncio.gather(voice_task, return_exceptions=True)
+        if preparing:
+            await provider.aclose()
         await aclose_all()
 
     if result.status == "unverified":
@@ -1163,6 +1184,12 @@ async def _run_async(args, cfg: Config) -> int:
         "disp=dispatch app=app response fb=feedback"
     )
     print(timing_table(result.timings))
+    if usage := getattr(result, "usage", None):
+        stages = ", ".join(f"{k}={n}" for k, n in sorted(usage["by_stage"].items()))
+        print(
+            f"task requests={usage['requests']} ({stages}), image bytes={usage['image_bytes']}, "
+            f"budget refusals={usage['refused']}"
+        )
     cs = capturer.stats
     print(
         f"\ncapture: {cs['grabs']} grabs, {cs['kept']} kept by change gate, last grab {cs['grab_ms']} ms, "
@@ -1171,6 +1198,8 @@ async def _run_async(args, cfg: Config) -> int:
     print(f"log: {tele.path}")
     tele.close()
     tasks.close()
+    if watch_condition(task_text) is not None:
+        return 0 if result.status == "done" else 1
     ok = {"done", "asked", "max_turns"} | ({"unverified"} if not live else set())  # dry-run cannot verify
     return 0 if result.status in ok else 1
 
@@ -1179,12 +1208,17 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
     """Start the voice pipeline; return the first utterance addressed to us
     (possibly a partial, before the user finished speaking)."""
     from .audio import VoicePipeline, make_stt, mic_chunks, wav_chunks
-    from .audio.stt import missing_key
+    from .audio.stt import missing_key, voice_stays_local
     from .audio.voice import TranscriptionFailed, VoiceDecisionFailed
     from .audio.early import early_enabled
 
     if split_spec(cfg.stt)[0] == "off":
         # public #1220: refuse before recording anything.
+        if uses_codex(cfg.provider):
+            raise SystemExit(
+                "speech-to-text is off. For local voice, install a speech model in Settings > Voice "
+                "or use --stt whisper-local with a local Whisper server."
+            )
         raise SystemExit(
             f"speech-to-text: your model {cfg.provider} runs on this computer, so voice is not sent to a hosted "
             "service. Pass --stt with a speech model on this computer (parakeet:v3) or the hosted one you want."
@@ -1202,24 +1236,82 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
             f"{KEY_ENV_FOR.get(vendor, 'an API key for ' + vendor)}, pick another --stt, or run freefall doctor."
         )
     first: asyncio.Future = asyncio.get_running_loop().create_future()
+    interactive = uses_codex(getattr(cfg, "provider", ""))
+    first_final = None
+    onset = None
 
     def on_intent(text: str) -> None:
+        if interactive:
+            return  # only a complete utterance may start or change a Codex task
         out(f"voice intent: {text!r}")
         brain.task_from_partial = True
         if not first.done():
             first.set_result(text)
 
     def on_final(text: str) -> None:
-        out(f"voice final: {text!r}")
+        nonlocal first_final, onset
+        if interactive:
+            if first_final is not None:
+                out("voice: received a follow-up")
+                if not getattr(brain, "watching", False) and not brain.steer(text):
+                    on_failure("could not apply the correction")
+                return
+            first_final = text
+            if onset is not None and (seed := getattr(brain, "seed_reference", None)):
+                seed(onset)
+            onset = None
+            brain.task_from_partial = False
+            if not first.done():
+                first.set_result(text)
+        else:
+            out(f"voice final: {text!r}")
         brain.add_utterance(text)
+
+    def on_stop(_text: str) -> None:
+        brain.killswitch.trigger("voice stop")
+        if not first.done():
+            first.set_result(None)
+
+    def pause_for_speech():
+        # The initial utterance overlaps read-only provider warm-up. After
+        # that, VAD start must beat both recognition and any intent decision.
+        nonlocal onset
+        if first_final is None:
+            # Keep a reference only for this utterance. The brain rechecks
+            # frame eligibility before accepting a seed into task history.
+            ring = getattr(brain, "ring", None)
+            onset = ring.newest() if ring else None
+
+            def discard():
+                nonlocal onset
+                onset = None
+
+            return discard
+        else:
+            pause = getattr(brain, "pause_for_speech", None)
+            if pause:
+                return pause()
+        return None
+
+    def on_failure(reason: str) -> None:
+        # Once a task is running a failed utterance could be a stop request.
+        # The CLI has no secondary recognizer to resolve it.
+        if first_final is not None:
+            brain.killswitch.trigger(reason)
+            out(f"{reason} during a possible interruption. Task stopped.")
 
     pipe = VoicePipeline(
         stt,
         decider,
-        partial_every_s=cfg.partial_every_s,
+        partial_every_s=float("inf") if interactive else cfg.partial_every_s,
         on_intent=on_intent,
         on_final=on_final,
+        on_stop=on_stop if interactive else None,
+        following_up=(lambda: first_final is not None) if interactive else None,
+        pause_for_speech=pause_for_speech if interactive else None,
+        on_failure=on_failure if interactive else None,
         early=early_enabled(cfg),
+        overlap_followups=interactive and voice_stays_local(cfg),
     )
     source = wav_chunks(args.voice_file, realtime=True) if args.voice_file else mic_chunks()
     out(f"voice: {'file ' + args.voice_file if args.voice_file else 'microphone'} -> VAD -> {stt.name}")
@@ -1253,7 +1345,10 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
             if not first.done():
                 first.set_exception(exc)
             elif not first.cancelled():
-                out(f"voice input stopped: {exc}")
+                if interactive and first_final is not None:
+                    on_failure("voice input stopped")
+                else:
+                    out(f"voice input stopped: {exc}")
         else:
             if not first.done():
                 if pipe.stt_failures:
@@ -1273,7 +1368,11 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
     worker = asyncio.create_task(run_pipe())
     brain._voice_task = worker  # type: ignore[attr-defined]
     try:
-        return await first
+        intent = await first
+        if interactive and intent is None:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+        return first_final or intent
     except asyncio.CancelledError:
         worker.cancel()
         await asyncio.gather(worker, return_exceptions=True)

@@ -123,6 +123,8 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         # Sent as-is to OpenAI-compatible servers: on a paid endpoint a higher
         # effort bills more reasoning tokens, so a cloned repo may not raise it.
         "reasoning_effort",
+        "task_max_requests",
+        "task_max_image_bytes",
     }
 )
 
@@ -207,6 +209,8 @@ class Config:
     max_seconds: float = 120.0
     max_tokens: int = 600
     frames_per_turn: int = 1
+    task_max_requests: int = 0
+    task_max_image_bytes: int = 0
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
 
@@ -612,6 +616,9 @@ def load_config(
             "max_turns must be 0 (the mode's default) or more "
             "(check --max-turns, FREEFALL_MAX_TURNS or the config file)"
         )
+    for field_name in ("task_max_requests", "task_max_image_bytes"):
+        if getattr(cfg, field_name) < 0:
+            raise ConfigError(f"{field_name} must be non-negative (0 disables the limit)")
     if cfg.frames_per_turn < 1:
         raise ConfigError("frames_per_turn must be at least 1 (check FREEFALL_FRAMES_PER_TURN or the config file)")
     early = str(cfg.stt_early or "auto").strip().lower()
@@ -625,6 +632,11 @@ def load_config(
     from .safety.egress import keep_local
 
     cfg.kept_local = keep_local(cfg)
+    if uses_codex(cfg.provider):
+        # The CLI captures only for the lifetime of the run. The Mac client
+        # changes its own frame rate when a task starts and stops.
+        if "fps" not in named:
+            cfg.fps = 15.0
     return cfg
 
 
@@ -634,3 +646,8 @@ def split_spec(spec: str) -> tuple[str, str]:
     if not sep:
         return vendor.strip().lower(), ""
     return vendor.strip().lower(), rest.strip()
+
+
+def uses_codex(provider: str) -> bool:
+    """Both provider names use the same task, capture and speech defaults."""
+    return split_spec(provider)[0] in ("chatgpt", "codex")

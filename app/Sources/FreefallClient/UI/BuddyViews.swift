@@ -35,6 +35,8 @@ struct BuddyGlyph: View {
                 Text("!").font(.system(size: 10, weight: .heavy))
             case .done:
                 Image(systemName: "checkmark").font(.system(size: 7.5, weight: .heavy))
+            case .watching:
+                Image(systemName: "eye").font(.system(size: 9, weight: .semibold))
             default:
                 EmptyView()
             }
@@ -225,7 +227,7 @@ public struct ConfirmPill: View {
             }
             .frame(width: 22, height: 22)
             Text(summary).font(Theme.Typography.label).foregroundStyle(Theme.Palette.ink).lineLimit(1)
-            Text("in \(secs) s").font(Theme.Typography.callout.monospacedDigit()).foregroundStyle(Theme.Palette.ink2)
+            Text("Expires in \(secs) s").font(Theme.Typography.callout.monospacedDigit()).foregroundStyle(Theme.Palette.ink2)
             Rectangle().fill(Theme.Palette.hairlineStrong).frame(width: 0.5, height: 18)
             Button("Cancel", action: onCancel)
                 .buttonStyle(PillTextButton(color: Theme.Palette.ink, filled: true))
@@ -241,7 +243,7 @@ public struct ConfirmPill: View {
         .floatingSurface(Capsule(), material: .ultraThinMaterial)
         .fixedSize()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Freefall wants to \(summary.lowercased()) in \(secs) seconds")
+        .accessibilityLabel("Freefall wants to \(summary.lowercased()). This request expires in \(secs) seconds.")
         .accessibilityAction(named: "Cancel", onCancel)
         .accessibilityAction(named: "Do it now") { onApprove(.accessibility) }
     }
@@ -252,6 +254,44 @@ public struct ConfirmPill: View {
         case .keyDown?, .keyUp?: return .key
         default: return .click
         }
+    }
+}
+
+/// The complete skill is reviewed in the same input-filtered panel as the
+/// confirmation pill. Long previews scroll and no key approves the action.
+struct SkillPreviewCard: View {
+    let request: BuddyModel.Confirm
+    let remaining: Double
+    let onApprove: (BuddyModel.ConfirmSource) -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Review skill", systemImage: "list.bullet.rectangle").font(Theme.Typography.headline)
+                Spacer()
+                Text("Cancels in \(Int(remaining.rounded(.up))) s")
+                    .font(Theme.Typography.callout.monospacedDigit()).foregroundStyle(Theme.Palette.ink2)
+            }
+            ScrollView {
+                Text(verbatim: request.summary).font(Theme.Typography.body)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .id(request.id)
+            HStack {
+                Spacer()
+                Button("Cancel", action: onCancel)
+                    .buttonStyle(PillTextButton(color: Theme.Palette.ink, filled: false))
+                    .keyboardShortcut(.cancelAction)
+                Button("Run skill") { onApprove(ConfirmPill.buttonSource()) }
+                    .buttonStyle(PillTextButton(color: Theme.Palette.canopy, filled: true))
+            }
+        }
+        .foregroundStyle(Theme.Palette.ink)
+        .padding(16)
+        .floatingSurface(RoundedRectangle(cornerRadius: 16), material: .regularMaterial)
     }
 }
 

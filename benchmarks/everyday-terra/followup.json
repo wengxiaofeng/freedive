@@ -1,0 +1,508 @@
+{
+  "date": "2026-12-25",
+  "reference": "https://github.com/Mars-CRM-Agent/OpenSkydive/blob/ac097681897aff54da0695a44b5472ba3669ab46/bench/results/everyday.json",
+  "provider": "chatgpt:gpt-6.1-terra",
+  "effort": "low",
+  "mode": "background",
+  "client_sha256_at_last_build": "975d6db9b5d6532bec7cbae990ae0e3321ef6a01f0d1bc2afdb3555bf0594709",
+  "design": "Development runs on successive builds. See followup.zh-CN.md. Not a single build leaderboard. No aggregate score.",
+  "cases": [
+    {
+      "task": "dark-mode",
+      "prior_native_run": {
+        "passed": true,
+        "first_passing_check_s": 7.251,
+        "task_end_s": 10.531,
+        "plan_calls": 2,
+        "codex_threads": 1,
+        "steer_calls": 3,
+        "status": "done",
+        "test_scope_denials": 0,
+        "client_errors": [],
+        "verification": {
+          "pass": true,
+          "detail": "AppleInterfaceStyle=Dark"
+        }
+      },
+      "followup": []
+    },
+    {
+      "task": "game-2048",
+      "prior_native_run": {
+        "passed": true,
+        "first_passing_check_s": 16.751,
+        "task_end_s": 20.177,
+        "plan_calls": 6,
+        "codex_threads": 1,
+        "steer_calls": 0,
+        "status": "done",
+        "test_scope_denials": 0,
+        "client_errors": [],
+        "verification": {
+          "pass": true,
+          "detail": "2048 · keys 20 · score 88",
+          "arrows": "ULDRULDRULDRULDRULDR",
+          "expected_order": true
+        }
+      },
+      "followup": [
+        {
+          "attempt": "native",
+          "passed": true,
+          "first_passing_check_s": 9.0,
+          "task_end_s": 13.204,
+          "plan_calls": 2,
+          "codex_threads": 1,
+          "steer_calls": 2,
+          "status": "done",
+          "test_scope_denials": 0,
+          "client_errors": [],
+          "verification": {
+            "pass": true,
+            "detail": "2048 · keys 20 · score 88",
+            "arrows": "ULDRULDRULDRULDRULDR",
+            "expected_order": true
+          }
+        }
+      ]
+    },
+    {
+      "task": "pages-letter",
+      "prior_native_run": {
+        "passed": true,
+        "first_passing_check_s": 3.992,
+        "task_end_s": 6.81,
+        "plan_calls": 2,
+        "codex_threads": 1,
+        "steer_calls": 0,
+        "status": "done",
+        "test_scope_denials": 0,
+        "client_errors": [],
+        "verification": {
+          "pass": true,
+          "detail": "Pages: 3 nonempty lines, 3/3 terms"
+        }
+      },
+      "followup": []
+    },
+    {
+      "task": "keynote-chart",
+      "prior_native_run": {
+        "passed": true,
+        "first_passing_check_s": 10.825,
+        "task_end_s": 17.752,
+        "plan_calls": 4,
+        "codex_threads": 1,
+        "steer_calls": 0,
+        "status": "done",
+        "test_scope_denials": 0,
+        "client_errors": [],
+        "verification": {
+          "pass": true,
+          "detail": "Keynote: bar=True, pie=False, legend=hidden"
+        }
+      },
+      "followup": []
+    },
+    {
+      "task": "quicktime-scrub",
+      "prior_native_run": {
+        "passed": false,
+        "first_passing_check_s": null,
+        "task_end_s": 26.436,
+        "plan_calls": 6,
+        "codex_threads": 5,
+        "steer_calls": 2,
+        "status": "max_turns",
+        "test_scope_denials": 0,
+        "client_errors": [
+          "element_disabled"
+        ],
+        "verification": {
+          "pass": false,
+          "detail": "20.000s playing=false"
+        }
+      },
+      "followup": [
+        {
+          "attempt": "boundary",
+          "passed": false,
+          "first_passing_check_s": null,
+          "task_end_s": 42.088,
+          "plan_calls": 5,
+          "codex_threads": 5,
+          "steer_calls": 4,
+          "status": "asked",
+          "test_scope_denials": 1,
+          "client_errors": [
+            "element_disabled"
+          ],
+          "verification": {
+            "pass": false,
+            "detail": "20.000s playing=false"
+          }
+        },
+        {
+          "attempt": "native",
+          "passed": false,
+          "first_passing_check_s": null,
+          "task_end_s": 22.086,
+          "plan_calls": 4,
+          "codex_threads": 2,
+          "steer_calls": 0,
+          "status": "asked",
+          "test_scope_denials": 0,
+          "client_errors": [
+            "stale_target"
+          ],
+          "verification": {
+            "pass": false,
+            "detail": "0.000s playing=false"
+          }
+        }
+      ]
+    },
+    {
+      "task": "rename-files",
+      "prior_native_run": {
+        "passed": false,
+        "first_passing_check_s": null,
+        "task_end_s": 25.168,
+        "plan_calls": 6,
+        "codex_threads": 2,
+        "steer_calls": 0,
+        "status": "asked",
+        "test_scope_denials": 0,
+        "client_errors": [
+          "stale_target"
+        ],
+        "verification": {
+          "pass": false,
+          "detail": "5 files, 0/5 trip numbers with matching SHA-256 and extension"
+        }
+      },
+      "followup": [
+        {
+          "attempt": "native",
+          "passed": false,
+          "first_passing_check_s": null,
+          "task_end_s": 24.041,
+          "plan_calls": 6,
+          "codex_threads": 1,
+          "steer_calls": 0,
+          "status": "asked",
+          "test_scope_denials": 0,
+          "client_errors": [],
+          "verification": {
+            "pass": false,
+            "detail": "5 files, 0/5 trip numbers with matching SHA-256 and extension"
+          }
+        },
+        {
+          "attempt": "selection",
+          "passed": false,
+          "first_passing_check_s": null,
+          "task_end_s": 43.768,
+          "plan_calls": 9,
+          "codex_threads": 4,
+          "steer_calls": 1,
+          "status": "max_turns",
+          "test_scope_denials": 0,
+          "client_errors": [
+            "stale_target",
+            "stale_target"
+          ],
+          "verification": {
+            "pass": false,
+            "detail": "5 files, 4/5 trip numbers with matching SHA-256 and extension"
+          }
+        },
+        {
+          "attempt": "final",
+          "passed": true,
+          "first_passing_check_s": 33.501,
+          "task_end_s": 36.908,
+          "plan_calls": 7,
+          "codex_threads": 3,
+          "steer_calls": 4,
+          "status": "done",
+          "test_scope_denials": 0,
+          "client_errors": [],
+          "verification": {
+            "pass": true,
+            "detail": "5 files, 5/5 trip numbers with matching SHA-256 and extension"
+          }
+        }
+      ]
+    },
+    {
+      "task": "reminder",
+      "prior_native_run": {
+        "passed": false,
+        "first_passing_check_s": null,
+        "task_end_s": 6.4,
+        "plan_calls": 2,
+        "codex_threads": 1,
+        "steer_calls": 0,
+        "status": "stopped",
+        "test_scope_denials": 0,
+        "client_errors": [
+          "ax_press_unconfirmed"
+        ],
+        "verification": {
+          "pass": false,
+          "detail": "Schedule mismatch"
+        }
+      },
+      "followup": [
+        {
+          "attempt": "native",
+          "passed": false,
+          "first_passing_check_s": null,
+          "task_end_s": 38.661,
+          "plan_calls": 7,
+          "codex_threads": 3,
+          "steer_calls": 2,
+          "status": "max_turns",
+          "test_scope_denials": 0,
+          "client_errors": [
+            "stale_target",
+            "ax_press_unconfirmed",
+            "stale_target"
+          ],
+          "verification": {
+            "pass": false,
+            "detail": "Schedule mismatch"
+          }
+        }
+      ]
+    },
+    {
+      "task": "html-page",
+      "prior_native_run": {
+        "passed": false,
+        "first_passing_check_s": null,
+        "task_end_s": 14.343,
+        "plan_calls": 2,
+        "codex_threads": 1,
+        "steer_calls": 0,
+        "status": "stopped",
+        "test_scope_denials": 0,
+        "client_errors": [
+          "stale_target"
+        ],
+        "verification": {
+          "pass": false,
+          "detail": "fish.html not saved by the test document"
+        }
+      },
+      "followup": [
+        {
+          "attempt": "boundary",
+          "passed": false,
+          "first_passing_check_s": null,
+          "task_end_s": 12.718,
+          "plan_calls": 2,
+          "codex_threads": 2,
+          "steer_calls": 0,
+          "status": "asked",
+          "test_scope_denials": 1,
+          "client_errors": [],
+          "verification": {
+            "pass": false,
+            "detail": "fish.html not saved by the test document"
+          }
+        },
+        {
+          "attempt": "native",
+          "passed": false,
+          "first_passing_check_s": null,
+          "task_end_s": 21.994,
+          "plan_calls": 3,
+          "codex_threads": 1,
+          "steer_calls": 1,
+          "status": "asked",
+          "test_scope_denials": 0,
+          "client_errors": [],
+          "verification": {
+            "pass": false,
+            "detail": "fish.html not saved by the test document"
+          }
+        },
+        {
+          "attempt": "single",
+          "passed": false,
+          "first_passing_check_s": null,
+          "task_end_s": 43.829,
+          "plan_calls": 2,
+          "codex_threads": 1,
+          "steer_calls": 0,
+          "status": "error",
+          "test_scope_denials": 0,
+          "client_errors": [],
+          "verification": {
+            "pass": false,
+            "detail": "fish.html not saved by the test document"
+          }
+        },
+        {
+          "attempt": "isolated",
+          "passed": false,
+          "first_passing_check_s": null,
+          "task_end_s": 28.306,
+          "plan_calls": 4,
+          "codex_threads": 4,
+          "steer_calls": 0,
+          "status": "asked",
+          "test_scope_denials": 1,
+          "client_errors": [
+            "stale_target",
+            "stale_target"
+          ],
+          "verification": {
+            "pass": false,
+            "detail": "fish.html not saved by the test document"
+          }
+        },
+        {
+          "attempt": "isolated-2",
+          "passed": false,
+          "first_passing_check_s": null,
+          "task_end_s": 10.673,
+          "plan_calls": 2,
+          "codex_threads": 1,
+          "steer_calls": 0,
+          "status": "stopped",
+          "test_scope_denials": 0,
+          "client_errors": [],
+          "verification": {
+            "pass": false,
+            "detail": "fish.html not saved by the test document"
+          }
+        },
+        {
+          "attempt": "isolated-3",
+          "passed": false,
+          "first_passing_check_s": null,
+          "task_end_s": 20.242,
+          "plan_calls": 3,
+          "codex_threads": 2,
+          "steer_calls": 0,
+          "status": "asked",
+          "test_scope_denials": 1,
+          "client_errors": [],
+          "verification": {
+            "pass": false,
+            "detail": "fish.html not saved by the test document"
+          }
+        }
+      ]
+    },
+    {
+      "task": "pdf-to-sheet",
+      "prior_native_run": {
+        "passed": false,
+        "first_passing_check_s": null,
+        "task_end_s": 25.872,
+        "plan_calls": 6,
+        "codex_threads": 2,
+        "steer_calls": 0,
+        "status": "max_turns",
+        "test_scope_denials": 1,
+        "client_errors": [
+          "stale_target"
+        ],
+        "verification": {
+          "pass": false,
+          "detail": "Numbers: 1 table(s), no matching 4x3 block"
+        }
+      },
+      "followup": [
+        {
+          "attempt": "native-pip",
+          "passed": true,
+          "first_passing_check_s": 6.015,
+          "task_end_s": 9.845,
+          "plan_calls": 2,
+          "codex_threads": 1,
+          "steer_calls": 0,
+          "status": "done",
+          "test_scope_denials": 0,
+          "client_errors": [],
+          "verification": {
+            "pass": true,
+            "detail": "Numbers: 12 values match at row 2, column 2"
+          }
+        },
+        {
+          "attempt": "final",
+          "passed": true,
+          "first_passing_check_s": 5.72,
+          "task_end_s": 10.192,
+          "plan_calls": 2,
+          "codex_threads": 1,
+          "steer_calls": 0,
+          "status": "done",
+          "test_scope_denials": 0,
+          "client_errors": [],
+          "verification": {
+            "pass": true,
+            "detail": "Numbers: 12 values match at row 2, column 2"
+          }
+        }
+      ]
+    },
+    {
+      "task": "shortcuts-build",
+      "prior_native_run": null,
+      "followup": [
+        {
+          "attempt": "before-platform",
+          "passed": false,
+          "first_passing_check_s": null,
+          "task_end_s": 4.803,
+          "plan_calls": 1,
+          "codex_threads": 1,
+          "steer_calls": 0,
+          "status": "stopped",
+          "test_scope_denials": 0,
+          "client_errors": [
+            "ax_press_unconfirmed"
+          ],
+          "verification": {
+            "pass": false,
+            "detail": "New shortcut exists, title pending"
+          }
+        },
+        {
+          "attempt": "native",
+          "passed": false,
+          "first_passing_check_s": null,
+          "task_end_s": 29.785,
+          "plan_calls": 6,
+          "codex_threads": 3,
+          "steer_calls": 1,
+          "status": "asked",
+          "test_scope_denials": 0,
+          "client_errors": [
+            "ax_press_unconfirmed",
+            "stale_target"
+          ],
+          "verification": {
+            "pass": false,
+            "detail": "SQLite unavailable, no authorized test editor"
+          }
+        }
+      ]
+    }
+  ],
+  "diagnostic": {
+    "method": "Scripted commands, signed client, real TextEdit. Excluded from model results.",
+    "input": "pid-events",
+    "observed": "An AXSheet became the focused window, with an AXTextField. Save was cancelled.",
+    "save_command_to_detection_s": 0.611,
+    "verified_characters": 289,
+    "expected_characters": 289,
+    "prior_truncation": 232
+  }
+}

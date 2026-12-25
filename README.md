@@ -174,6 +174,10 @@ flowchart LR
 - **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM or any OpenAI-compatible server. Or your ChatGPT plan, with no API key, through the Codex CLI you already signed in with. No vendor SDKs; every adapter is a thin HTTP client.
 - **The best model by default.** On first launch Freefall picks the best working model from the public benchmark ([BENCHMARKS.md](BENCHMARKS.md)), one that passed every safety check, and keeps that pick. A model you choose always wins.
 - **Sign in with ChatGPT (Mac).** One click runs the Codex sign-in and switches to your ChatGPT plan, with the usual disclosure first.
+- **Local text search and scoped watches.** In the Mac app, type `/ocr Download complete` to find text with Apple Vision. Use `/watch [100,200,640,480] build succeeded` to send only a screenshot crop to the observer. Append `=> open the report` to propose a follow-up for manual confirmation in the local owner session. [Usage and limits](CODEX.zh-CN.md) · [Offline interaction benchmark](benchmarks/arena/README.md)
+- **Update a running Codex task.** In Background or Guide, type a correction or hold the talk shortcut again. On Mac, pressing the shortcut pauses queued input before transcription. The CLI pauses when it detects speech. An action already posted to the OS may still finish. [中文上手指南](CODEX.zh-CN.md)
+- **Watch for a visible change.** Enter `/watch the build shows a green check` in the app or use `freefall run --dry-run --text "/watch the build shows a green check"` with a vision model. Freefall checks the current screen, filters changes locally, then alerts once and exits. The observer cannot click or type. Stop ends it early. The normal time and turn limits apply.
+- **Test moving targets.** Run `python -m freefall.bench_arena --runs 3 --seed 7` to exercise corrections, speech references, motion, takeover and stopping on a simulated desktop. [Arena scenarios and scoring](benchmarks/arena/README.md)
 - **Full-duplex Live voice (opt-in).** Google's gemini-live-duplex-1 listens while it talks: talk over it and its voice and running actions stop; say "stop" and the work stops. See [Live mode](#live-mode-preview).
 - **Consent before the first frame on Windows and Linux.** The client names every hosted service that gets your screen and sends nothing until you agree.
 - **Continuous screen.** ScreenCaptureKit capture that only sends changed frames, downscaled and timestamped. Retina and multi-display aware. Hide any app from capture with `--exclude-app <bundle id>`.
@@ -285,11 +289,13 @@ Live mode is a preview. Results with real models are still being measured, and t
 Freefall for Mac is a menu-bar app in `app/` (Swift, macOS 14 or later). It captures the screen, streams it with your voice to the Freefall brain, and runs the brain's commands. Build it with the Command Line Tools; Xcode is not needed.
 
 ```bash
-make app                             # .venv brain + app/build/Freefall.app, ad-hoc signed
+make app                             # .venv brain + app/build/Freefall.app, stable local signature
 make app-debug                       # same with a faster debug build
 ```
 
-Every ad-hoc build has a new signature, and macOS ties Screen Recording, Accessibility, Input Monitoring and Microphone to it, so after a rebuild those permissions quietly stop working (System Settings still shows them on, for the old build). If you rebuild often, use `make app-stable`: it creates a self-signed signing identity in its own keychain on the first run (`app/scripts/local-identity.sh`) and signs every later build with it, so the permissions you grant once are kept. The identity stays on your Mac and is not a Developer ID. Switching an existing install from ad-hoc to `make app-stable` needs one last round of granting.
+For local development, `make app` and `app/scripts/bundle.sh` default to a stable signing identity, including builds with a custom output directory. The script prefers an existing Freefall identity, then a single Apple Development identity, otherwise it creates a self-signed identity in a dedicated keychain on this Mac. Keep that keychain across rebuilds. The DMG build uses its own staging directory so it leaves your local app intact.
+
+Open `app/build/Freefall.app` with `make open`. If macOS still shows a permission for an older copy, add the current app to that permission in System Settings, then quit and reopen Freefall. Explicitly switching to `make app-adhoc` can require granting permissions again.
 
 When nothing answers at the brain URL (`ws://127.0.0.1:8765/v1/session` by default), the app starts the brain from this folder's `.venv` (or with `uv run`) using the model you picked, and stops it when you quit. The key you paste in onboarding or Settings is stored in your login Keychain and handed only to that brain process, as its environment: never over the network, never to files or logs. Saving a key or picking another model restarts that brain, so a pasted key works right away. If something is missing, the popover says what to run. The brain's log is `~/Library/Logs/Freefall/brain.log`.
 
@@ -420,6 +426,16 @@ Run `freefall serve` with the app connected and the MCP server drives the app th
 | `ollama:<model>`, `lmstudio:<model>`, `vllm:<model>`, `openai-compatible:<model>` | local or self-hosted servers |
 | `chatgpt:` or `chatgpt:<model>` | your ChatGPT plan, no API key: runs the Codex CLI you installed and signed in with (`codex login`), locked down (no shell, apps, web search or MCP servers, read-only, ephemeral) to one tool that returns command lines. In the app: Settings > Models > Use my ChatGPT plan |
 
+With `chatgpt:` or `codex:`, each task has its own temporary planning thread. On connection the brain verifies the local Codex process and prepares an empty thread with static instructions. The first model turn and screenshot wait for a request. The Mac client samples at up to 15 fps during planning. Freefall filters changes locally and can send up to two screen updates per turn, at least 1.5 seconds apart. If a correction arrives after commands have started, or Codex cannot confirm the update, Freefall discards pending commands and replans. Actions already performed stay in effect. Drive and Dry-run on Mac keep their keyboard and mouse takeover behavior.
+
+The planner keeps each task's screen history in memory, capped at 20 frames and 4 MiB. Automatic selection can include up to four earlier views at 640 pixels on the long edge, followed by the current screen. A planner can request an earlier view by sequence number. Only the current view supplies targets. History is cleared at task end and cannot cross a capture hold.
+
+With the local safety checker, Codex judges completion in the same planning thread. For example, after clicking Sunday, it can report success when the next turn shows Sunday highlighted. A `done` in the same batch as the click cannot confirm its effect. A completion claim alone is insufficient if no action ran, the screen is stale or feedback is missing. Freefall skips parallel `step_done` calls and opens no separate review thread. Explicitly selected non-local decision models keep their configured checks.
+
+If a two- or three-step sequence keeps returning to the same screens, Freefall asks the planner to reassess the goal and blocks a further repeat. Freefall avoids automatically resending a message when delivery is uncertain. With Codex, each explicit `/watch` check uses a separate read-only thread and consumes an additional model call.
+
+The Codex defaults use the local safety checker and an installed speech model. Without a local speech model, the brain leaves transcription off and the Mac app can try Apple on-device recognition. Explicit settings still apply. For multilingual voice, install `freefall speech-model install whisper:small` and try `freefall run --provider chatgpt: --stt whisper:small --voice --dry-run`. A standalone “stop” ends the task. Press Esc twice for immediate cancellation.
+
 Decision models (`--decider`): `openai:gpt-6-luna` (OpenAI Decisions API), `structured:<provider string>` (JSON answers from any provider above), `jev` (TypeSafe), `jev:openrouter:typesafe/jev-1.14` (Jev through OpenRouter's Decisions API, same OpenRouter key as the planner), `nemotron` (NVIDIA Nemotron 3.5 Decision 8B on your own vLLM or SGLang server, no key, text only: frames are not sent, the safety gate keeps its offline check as a floor, a malformed or empty reply asks instead of running, and Live mode's `check` tool and MCP `decide` do not work; `FREEFALL_NEMOTRON_BASE_URL`, default `http://127.0.0.1:8000/v1`), `local` (offline heuristics, used when no key is set).
 
 With `run --voice`, Freefall keeps listening if speech-to-text fails or the decision model cannot tell whether you were addressing it. While waiting for the first request, it reports each kind of failure once and points you to `--stt` or `--decider`.
@@ -531,10 +547,12 @@ The Windows and Linux previews do the same in the terminal. A run with `--text` 
 
 | Who gets it | What | How often |
 |---|---|---|
-| Your model (OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, task, accessibility text, your notes for the app in use | Once per planning turn |
+| Your model (OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, selected earlier views, task, accessibility text, your notes for the app in use | Once per planning turn |
+| ChatGPT via Codex, when selected | The same planning inputs, selected screen changes, corrections and recent action results | At turn start, on corrections and for up to two additional screen updates per turn |
+| Selected vision model during an explicit watch | Watch condition and current frame | On start and on selected changes until a match, stop or task limit |
 | Live model (Google by default, or OpenAI) | Voice and screen | While Live is on: about 1 frame a second while you talk |
 | DeepSeek, if it is your model, no OpenAI key is saved and no speech model on this Mac is selected | Push-to-talk audio | Per push to talk |
-| OpenAI, if its key is saved | Push-to-talk audio, unless a speech model on this Mac is selected; the action and frame for the safety check | Per push to talk; per click or typed text |
+| OpenAI, if its key is saved and the corresponding service is enabled | Push-to-talk audio for hosted transcription, the action and frame for hosted safety checks | Per push to talk, per click or typed text |
 
 A local model keeps it all on your Mac. Settings > Privacy switches between the whole screen and Private mode.
 

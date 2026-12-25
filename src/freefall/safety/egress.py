@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from urllib.parse import urlsplit
 
-from ..config import Config, _is_loopback, split_spec
+from ..config import Config, _is_loopback, split_spec, uses_codex
 
 # Deciders that never call out: the offline keyword check and the test fake.
 OFFLINE_DECIDERS = frozenset({"local", "heuristic", "none", "fake"})
@@ -132,6 +132,16 @@ def keep_local(cfg: Config) -> list[str]:
     named (config file, FREEFALL_* variable or flag, `cfg.named`) keeps
     what they named. Changes `cfg`; returns what it changed, in plain words.
     """
+    if uses_codex(cfg.provider):
+        # Selecting a ChatGPT plan does not opt in to metered transcription
+        # or a second hosted model, even when an API key happens to exist.
+        from ..audio import local_speech
+
+        notes = []
+        if "stt" not in cfg.named and (speech := local_speech.downloaded()):
+            cfg.stt = speech
+            notes.append(f"using the installed speech model {speech} on this computer")
+        return notes + keep_unnamed_local(cfg, "you selected the Codex CLI", "Settings > Voice or --stt whisper:small")
     if not is_local("provider", cfg.provider, cfg):
         return []
     return keep_unnamed_local(

@@ -672,6 +672,8 @@ class LineParser:
     prose: list[str] = field(default_factory=list)
     space: str = PIXELS
     elements: Any = None  # the element table shown to the model this turn
+    allow_recall: bool = False  # planner-only read, never accepted by direct action clients
+    menu_shortcuts: bool = False  # planner-only constraint, separate from the wire key line
 
     def __post_init__(self) -> None:
         if self.space not in COORDINATE_SPACES:
@@ -718,6 +720,37 @@ class LineParser:
             if not rest or re.fullmatch(r"[A-Za-z0-9_-]+", rest) and rest.lower() not in VERBS:
                 return []
             line = rest
+        if self.allow_recall and re.match(r"^recall\b", line.strip(), re.I):
+            match = re.fullmatch(r"recall\s+(\d{1,20})", line.strip(), re.I)
+            index = self.count
+            self.count += 1
+            if not match:
+                return [Rejected(raw=line, index=index, reason="recall needs a frame sequence number")]
+            return [Command("recall", {"seq": int(match[1])}, line.strip(), index)]
+        if self.menu_shortcuts and (binding := re.fullmatch(r'press\s+(\S+\+\S+)\s+"([^"]*)"', line.strip(), re.I)):
+            title = binding[2]
+            keys = parse_combo(binding[1])
+            index = self.count
+            self.count += 1
+            if (
+                not keys
+                or len(keys) < 2
+                or keys[-1] in MODIFIERS
+                or not all(k in MODIFIERS for k in keys[:-1])
+                or not 1 <= len(title) <= 100
+                or title.strip() != title
+                or not title.isprintable()
+            ):
+                return [Rejected(line, "Use one shortcut and its exact menu title, or click the control.", index)]
+            return [
+                Command(
+                    "press",
+                    {"keys": keys, "shortcut_title": title},
+                    "press " + "+".join(keys),
+                    index,
+                    source=line.strip(),
+                )
+            ]
         if self.space == NORM1000:
             # Validate on the grid (0..1000 inclusive), then convert.
             p = parse_line(line, width=GRID + 1, height=GRID + 1, index=self.count, elements=self.elements)

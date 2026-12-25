@@ -7,7 +7,7 @@ import Security
 
 /// One executed line and its six clocks (ms), for the popover and History.
 struct Step: Identifiable, Codable, Equatable {
-    enum Status: String, Codable { case done, active, waiting, todo, failed }
+    enum Status: String, Codable { case done, sent, active, waiting, todo, failed }
     var id: String  // cmd_id
     var line: String
     var text: String  // plain words: "Typed \"Jev\""
@@ -120,7 +120,7 @@ struct MenuBarActivity {
     }
 
     var isActive: Bool {
-        microphoneOpen || label == .thinking || label == .working || label == .waiting
+        microphoneOpen || label == .thinking || label == .watching || label == .working || label == .waiting
     }
 }
 
@@ -351,6 +351,8 @@ final class AppState: ObservableObject {
 
     @Published var status: ConnectionStatus = .off
     @Published var label: BuddyState = .idle
+    @Published var localTextWatch: LocalTextWatchStatus?
+    @Published private(set) var watchReviews = WatchReviewQueue()
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
     @Published var listening = false
@@ -605,11 +607,18 @@ final class AppState: ObservableObject {
     /// Live is on), OpenAI when its key is saved (speech-to-text and the
     /// safety check), and whoever the connected brain reported it uses.
     func recipients(includeLive: Bool) -> [String] {
-        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
-                              openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
-                              voiceLocal: voiceStaysLocal, decider: deciderSpec,
-                              brainSpecs: brainReportsSpecs,
-                              baseURL: { self.brainBaseURL(vendor: $0) })
+        let names = Disclosure.recipients(provider: provider, model: model,
+                                          liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
+                                          openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
+                                          voiceLocal: voiceStaysLocal, decider: deciderSpec, brainSpecs: brainReportsSpecs,
+                                          baseURL: { self.brainBaseURL(vendor: $0) })
+        // An empty list tells the user that everything stays on this Mac.
+        // Offline models on a remote brain still receive the recording there.
+        if names.isEmpty, let url = session?.config.brainURL ?? BrainLaunch.sessionURL(brainURL),
+           BrainLaunch.localEndpoint(url.absoluteString) == nil, let host = url.host {
+            return ["the remote brain at \(host)"]
+        }
+        return names
     }
 
     /// The indicator names the voice alone (`Disclosure.onlyVoiceLeaves`).
@@ -659,7 +668,8 @@ final class AppState: ObservableObject {
     var sharedApp: String? { privateApp.isEmpty ? nil : privateApp }
 
     var menuBarActivity: MenuBarActivity {
-        MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: listening || live)
+        let activity: BuddyState = localTextWatch == .watching ? .watching : label
+        return MenuBarActivity(label: status == .connected ? activity : .idle, microphoneOpen: listening || live)
     }
 
     /// The streaming indicator line, while connected.
@@ -776,6 +786,8 @@ final class AppState: ObservableObject {
         connectionAttempt = attempt
         session?.close()
         session = nil
+        watchReviews = WatchReviewQueue()
+        localTextWatch = nil
         brainReportsVoiceLocal = nil  // the next brain says for itself
         brainReportsSpecs = []
         brainReportsSpeech = nil
@@ -985,6 +997,7 @@ final class AppState: ObservableObject {
         // Push to talk's last path: Apple's speech, on this Mac only.
         cfg.onDeviceSpeech = AppleOnDeviceSpeech()
         cfg.speechLocale = SpeechFallback.locale(voiceLanguage: voiceLanguage)
+        cfg.reviewFollowups = !quietSessions && !firstLook && !cfg.capture.includeOwnWindows
         if quietSessions || firstLook {
             cfg = Self.withoutCapture(cfg, drawOnScreen: !quietSessions)
         }
@@ -998,11 +1011,21 @@ final class AppState: ObservableObject {
     /// What the app does with a session's events. Separate from opening it,
     /// so tests can drive a session that never connects anywhere.
     func wire(_ s: ClientSession) {
+        s.events.cancelTalk = { [weak self, weak s] in
+            guard let self, self.session === s else { return }
+            self.cancelListening()
+        }
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
             self.status = .connected
             self.brainSession = created.session
-            self.brainReportsVoiceLocal = created.voice_local
+            self.watchReviews = WatchReviewQueue()
+            self.localTextWatch = nil
+            // A remote brain's local speech recognition still receives the
+            // audio over the network. The same applies to its screen frames.
+            let brainIsHere = BrainLaunch.localEndpoint(s.config.brainURL.absoluteString) != nil
+            self.brainReportsVoiceLocal = brainIsHere ? created.voice_local : false
+            self.brainReportsScreenLocal = brainIsHere ? created.screen_local : false
             self.brainReportsDecider = created.decider
             // An older brain reports its planner and checker but not `stt`:
             // its speech-to-text is named as unknown unless the voice stays here.
@@ -1011,10 +1034,6 @@ final class AppState: ObservableObject {
                 ? nil : created.stt ?? (reportsJobs ? Disclosure.unknownSpeechSpec : nil)
             self.brainReportsSpecs = [created.provider, created.decider, stt].compactMap { $0 }
             self.brainReportsSpeech = stt
-            // The brain speaks of its own computer. Only one on this Mac can
-            // say that the screen stays here: a remote one receives the frames.
-            let brainIsHere = BrainLaunch.localEndpoint(s.config.brainURL.absoluteString) != nil
-            self.brainReportsScreenLocal = brainIsHere ? created.screen_local : false
             // The brain sends screen, text or audio to a company the user
             // has not accepted (a hand-started brain with a key in its shell,
             // or a safety checker set outside the config file the app reads):
@@ -1053,6 +1072,8 @@ final class AppState: ObservableObject {
             // Monitoring) would only fail again.
             let lost = self.status == .connected || self.reconnectAttempt > 0
             self.status = .unreachable(why)
+            self.watchReviews = WatchReviewQueue()
+            self.localTextWatch = nil
             self.failPending(why)
             if self.live { self.endLive(notify: false) }
             if lost { self.recover(after: why) }
@@ -1070,12 +1091,22 @@ final class AppState: ObservableObject {
         // The companion shows the brain's resting Listening only while the
         // mic is open; the stall stop (`checkMicrophoneAudio`) closes it too.
         s.microphoneOpen = { [weak self] in self.map { $0.listening || $0.live } ?? false }
-        s.events.task = { [weak self] t in self?.taskUpdated(t) }
+        s.events.localTextWatch = { [weak self, weak s] status in
+            guard let self, let s, self.session === s else { return }
+            self.localTextWatch = status == .cancelled ? nil : status
+        }
+        s.events.task = { [weak self, weak s] t in
+            guard let self, let s, self.session === s else { return }
+            self.taskUpdated(t)
+        }
         s.events.commandDone = { [weak self] c, out in
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
             self?.commandDone(c, out)
         }
-        s.events.error = { [weak self] e in
+        s.events.error = { [weak self, weak s] e in
+            if let self, let s, self.session === s, let token = self.watchReviews.pending?.token {
+                self.watchReviews.retry(token)
+            }
             if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
             // The overlay shows the short line (ClientSession); when that
             // line could not say it all, the card has the whole reason.
@@ -1092,6 +1123,20 @@ final class AppState: ObservableObject {
     func ask(_ text: String, replay: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        // Never enqueue a local query or turn it into a planner request.
+        if let term = LocalTextWatchStatus.term(in: t) {
+            guard !replay else { return }
+            session?.stopLocalTextWatch()
+            guard !term.isEmpty else { localTextWatch = .missingTerm; return }
+            guard status == .connected, disclosureAccepted, !listening, !live,
+                  session?.watchLocalText(term) == true else { localTextWatch = .unavailable; return }
+            draft = ""
+            return
+        }
+        if WatchFollowUp.isDecision(t), status != .connected || !disclosureAccepted || session == nil {
+            showProblem("Review the watch in its original session. A new connection uses different task IDs.")
+            return
+        }
         // Name a missing permission now, instead of sending a request no frame can follow.
         if let problem = checkReadiness(for: .typed) {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
@@ -1235,6 +1280,7 @@ final class AppState: ObservableObject {
 
     func stop() {
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
+        cancelListening()
         session?.userStop()
         cancelFirstLook("Stopped before it finished.")
     }
@@ -1271,7 +1317,7 @@ final class AppState: ObservableObject {
             guard current == gen else { return }
             if requiresLive && !self.live { return }
             self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
+            self.session?.sendAudio(c, seq: self.audioSeq, pushToTalk: !requiresLive)
             self.noteAudio(gen, at: self.audioClock())
         }
         stopAudioWatch?()
@@ -1411,10 +1457,21 @@ final class AppState: ObservableObject {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
             return
         }
-        if session == nil || status != .connected { connect() }
-        session?.resumeInput()
+        // A socket can exist before session.created verifies the recipients.
+        // Keep startup and scheduled retries intact. Only a fresh press can
+        // open the mic once the session is ready.
+        guard let session, status == .connected else {
+            if status != .connecting && reconnectWork == nil { connect() }
+            if status == .connecting || reconnectWork != nil {
+                overlay.model.showError("Connecting. Try talking again shortly.")
+            } else if case .unreachable(let why) = status {
+                notify(CompanionNotice(short: "Can't reach the brain", full: why), state: .error)
+            }
+            return
+        }
+        session.resumeInput()
         mic.deviceID = chosenMicrophone
-        session?.beginTalk()
+        session.beginTalk()
         beginAudioCapture(requiresLive: false)
         do {
             try mic.start()
@@ -1422,17 +1479,22 @@ final class AppState: ObservableObject {
             overlay.model.set(state: .listening)
         } catch {
             endAudioCapture()
+            session.talkStartFailed()
             overlay.model.showError("Microphone unavailable")
         }
     }
 
-    func stopListening() {
+    private func cancelListening() {
         guard listening, !live else { return }
         mic.stop()
         endAudioCapture()
         listening = false
-        session?.endAudio()
-        overlay.model.set(state: .thinking)
+    }
+
+    func stopListening() {
+        guard listening, !live else { return }
+        cancelListening()
+        overlay.model.set(state: session?.endAudio() == true ? .thinking : .idle)
     }
 
     // MARK: - Companion: microphone, answer, memory
@@ -1552,7 +1614,28 @@ final class AppState: ObservableObject {
 
     // MARK: - Task bookkeeping
 
-    func taskUpdated(_ t: TaskUpdated) {
+    func canReview(_ review: WatchFollowUp) -> Bool {
+        guard let session, disclosureAccepted, status == .connected,
+              session.sessionID == review.session, brainSession == review.session,
+              watchReviews.pending == nil, watchReviews.items.contains(review), !live, !listening, !session.inputUnfinished,
+              label != .waiting, label != .working, label != .thinking, label != .watching,
+              TaskBook.activeIndex(session: brainSession, in: tasks) == nil else { return false }
+        return tasks.contains { $0.run == review.id && $0.state == "queued" }
+    }
+
+    func review(_ item: WatchFollowUp, approved: Bool) {
+        guard canReview(item), let session else { return }
+        guard !approved || BuddyModel.canApproveNow(since: item.receivedAt) else { return }
+        guard let token = watchReviews.begin(item) else { return }
+        session.sendText(item.decision(approved: approved))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            self?.watchReviews.retry(token)
+        }
+    }
+
+    func taskUpdated(_ update: TaskUpdated) {
+        var t = update
+        watchReviews.update(&t, session: brainSession)
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
         // Task ids restart with each brain session; this set is cleared on connect.
         if MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),
@@ -1564,7 +1647,7 @@ final class AppState: ObservableObject {
     }
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
-        var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
+        var s = Step(command: c, outcome: out)
         if let w = confirmStarted.removeValue(forKey: c.cmd_id) { s.waitedMs = Date().timeIntervalSince(w) * 1000 }
         TaskBook.record(s, session: brainSession, in: &tasks)
     }
@@ -1582,6 +1665,68 @@ final class AppState: ObservableObject {
 }
 
 extension Step {
+    init(command: WireCommand, outcome: ExecOutcome) {
+        if command.browser != nil, case .open(let url)? = CommandParser.parse(command.line)?.command,
+           url != "浏览器" {
+            // Do not retain the inspected address or its encoded search terms.
+            self.init(id: command.cmd_id, line: "open [browser URL]",
+                      text: outcome.ok ? "Browser URL verified" : "Browser URL unverified",
+                      status: outcome.ok ? .done : .failed, ok: outcome.ok, via: outcome.via)
+            return
+        }
+        self.init(id: command.cmd_id, line: command.line, text: Self.words(for: command.line),
+                  status: outcome.ok ? .done : .failed, ok: outcome.ok, via: outcome.via)
+        if outcome.observed["browser"] == "switched" { text = "Tab switched" }
+        if outcome.observed["browser"] == "refresh_sent" { text = "Refresh sent" }
+        describeClick(error: outcome.error)
+    }
+
+    /// Posting to a process proves dispatch alone. Even the App clock can
+    /// reflect an unrelated repaint. Task completion is checked separately.
+    /// Also used when loading older entries that said "Clicked" on failure.
+    mutating func describeClick(error: String? = nil) {
+        if via == "ax-tab", status == .done, ok { text = "Tab selected"; return }
+        guard status == .failed || (status == .done && (via == "pid-events" || via == "dry-run")) else { return }
+        let action: String
+        switch CommandParser.parse(line)?.command {
+        case .click?, .pressElement?, .focusElement?: action = "Click"
+        case .double?: action = "Double-click"
+        default: return  // Keyboard shortcuts can use pid-events too.
+        }
+        if !ok || status == .failed {
+            // Keep an existing diagnostic when reloading. Never persist the
+            // raw error, AX observations, or a local note naming another app.
+            if error == nil, via == "ax-press" || via == "ax-tab", text == "Press sent · unverified" {
+                status = .sent
+                return
+            }
+            guard error != nil || text == Self.words(for: line) else { return }
+            switch String((error ?? "").prefix { $0 != ":" }) {
+            case "stale_target", "target_changed": text = "Target changed or expired"
+            case "no_target_app": text = "No target app found"
+            case "no permission to post events (Accessibility)": text = "Allow Accessibility for Freefall"
+            case "background_click_unavailable": text = "Background click unavailable on this Mac"
+            case "off_target_window", "off_target_element", "off_target_app": text = "Outside the shared window"
+            case "target_not_front": text = "Target app not in front"
+            case "no_frame_mapping": text = "Screen mapping unavailable"
+            case "element_disabled": text = "Control disabled"
+            case "ax_focus_failed": text = "Control refused focus"
+            case "ax_tab_unsupported": text = "Tab does not support selection"
+            case "ax_press_unconfirmed":
+                // The request may have run even though AX never acknowledged it.
+                status = .sent
+                text = "Press sent · unverified"
+            case "guide_mode": text = "Guide can only show actions"
+            default: text = "Action failed"
+            }
+        } else if via == "dry-run" {
+            text = "Simulated " + action.lowercased()
+        } else {
+            status = .sent
+            text = action + " sent · unverified"
+        }
+    }
+
     /// What history.json keeps of this step: a typed value only as its length
     /// ("Typed 12 chars"), never the text. The step on screen keeps the words
     /// until the app quits. Older files lose their typed text on the next save.
@@ -1594,13 +1739,16 @@ extension Step {
     }
 
     var persisted: Step {
+        // Preserve the status vocabulary understood by previous builds. The
+        // loader derives .sent from the receipt so rollback keeps all history.
+        var s = self
+        if status == .sent { s.status = ok ? .done : .failed }
         let n: Int, prefix: String
         switch CommandParser.parse(line)?.command {
         case .type(let t)?: (n, prefix) = (t.unicodeScalars.count, "type")
         case .typeElement(let el, let t)?: (n, prefix) = (t.unicodeScalars.count, "type #\(el)")
-        default: return self
+        default: return s
         }
-        var s = self
         let chars = n == 1 ? "char" : "chars"
         s.line = "\(prefix) [typed \(n) \(chars)]"
         s.text = "Typed \(n) \(chars)"
@@ -1644,7 +1792,16 @@ enum HistoryStore {
     }
     static func load() -> [TaskRecord] {
         guard enabled, let d = try? Data(contentsOf: url) else { return [] }
-        return (try? JSONDecoder().decode([TaskRecord].self, from: d)) ?? []
+        return decoded(d)
+    }
+    static func decoded(_ d: Data) -> [TaskRecord] {
+        var tasks = (try? JSONDecoder().decode([TaskRecord].self, from: d)) ?? []
+        for i in tasks.indices {
+            for j in tasks[i].steps.indices {
+                tasks[i].steps[j].describeClick()
+            }
+        }
+        return tasks
     }
     static func save(_ t: [TaskRecord], session: String?) {
         guard enabled else { return }
@@ -1674,7 +1831,7 @@ extension TaskRecord {
     }
 
     /// A title saved as a length: Replay has nothing to run.
-    var titleIsRedacted: Bool { title.contains("[typed ") }
+    var titleIsRedacted: Bool { title.contains("[typed ") || title.hasPrefix("浏览器搜索（") }
 
     static func length(_ v: String) -> String {
         let n = v.unicodeScalars.count

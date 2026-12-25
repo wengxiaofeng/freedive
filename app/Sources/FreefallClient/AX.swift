@@ -117,12 +117,14 @@ public struct AXNode: CustomStringConvertible {
     }
 
     /// Hit test with a fallback: when the app does not answer the hit test
-    /// (seen right after launch), walk its windows for the smallest element
-    /// whose frame holds the point.
+    /// (seen right after launch), walk a single matching branch of its windows.
     public func elementOrDeepest(at p: CGPoint) -> AXNode? {
+        let owner = pid
+        guard owner > 0 else { return nil }
         // Inactive apps can answer with an element that does not hold the point
         // (often their menu bar); ignore such hits.
         let hit = element(at: p).flatMap { h -> AXNode? in
+            guard h.pid == owner else { return nil }
             guard h.role != "AXApplication" else { return h }
             return (h.frame?.contains(p) ?? false) ? h : nil
         }
@@ -131,18 +133,31 @@ public struct AXNode: CustomStringConvertible {
         // when their window is not on the current Space.
         let containers: Set<String> = ["AXApplication", "AXWindow", "AXGroup", "AXScrollArea", "AXSplitGroup", "AXLayoutArea"]
         if let h = hit, !containers.contains(h.role) { return h }
-        var best: (AXNode, CGFloat)?
         let roots = hit.map { $0.role == "AXApplication" ? allWindows : [$0] } ?? allWindows
-        var stack = roots.filter { $0.frame?.contains(p) ?? false }
-        var seen = 0
-        while let n = stack.popLast(), seen < 3000 {
-            seen += 1
-            guard let f = n.frame, f.contains(p) else { continue }
-            let area = f.width * f.height
-            if best == nil || area <= best!.1 { best = (n, area) }
-            stack.append(contentsOf: n.children)
+        return Self.deepestUnique(roots, matches: { $0.pid == owner && $0.frame?.contains(p) == true },
+                                  children: { $0.children })
+    }
+
+    /// An AX walk has no z-order guarantee. Never choose a smaller control
+    /// behind an overlapping sibling or in another window of the same app.
+    static func deepestUnique<Node>(_ roots: [Node], matches: (Node) -> Bool, children: (Node) -> [Node]) -> Node? {
+        var level = roots
+        var best: Node?
+        var budget = 3000
+        while !level.isEmpty {
+            var match: Node?
+            for candidate in level {
+                budget -= 1
+                guard budget >= 0 else { return nil }
+                guard matches(candidate) else { continue }
+                guard match == nil else { return nil }
+                match = candidate
+            }
+            guard let match else { break }
+            best = match
+            level = children(match)
         }
-        return best?.0
+        return best
     }
 
     /// Depth-first search, bounded so a huge tree cannot stall the executor.
@@ -212,9 +227,14 @@ public enum Apps {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return nil
         }
+        return pidAt(p, in: info, excluding: excluding)
+    }
+
+    static func pidAt(_ p: CGPoint, in info: [[String: Any]], excluding: Set<pid_t>) -> pid_t? {
         for w in info {
             guard let layer = w[kCGWindowLayer as String] as? Int, layer == 0,
-                let pid = w[kCGWindowOwnerPID as String] as? pid_t, !excluding.contains(pid),
+                ((w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0,
+                let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid > 0, !excluding.contains(pid),
                 let b = w[kCGWindowBounds as String] as? [String: CGFloat]
             else { continue }
             let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)

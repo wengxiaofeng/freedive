@@ -61,13 +61,11 @@ step "Release plan: $MODE ($WHY)"
 
 # ---------------------------------------------------------------- app
 step "Freefall.app (release build)"
-# Never a local identity in a DMG for other Macs: ad hoc, or FREEFALL_SIGN_ID.
-FREEFALL_CONFIG=release FREEFALL_SIGNING=adhoc FREEFALL_LOCAL_SIGN=0 "$ROOT/app/scripts/bundle.sh"
+# Keep release signatures out of the local app that holds the user's grants.
 mkdir -p "$WORK" "$DIST"
-STAGE="$WORK/stage"
+STAGE="$(cd "$WORK" && pwd)/stage"
 rm -rf "$STAGE"
-mkdir -p "$STAGE"
-ditto "$ROOT/app/build/Freefall.app" "$STAGE/Freefall.app"
+FREEFALL_BUNDLE_OUT="$STAGE" FREEFALL_CONFIG=release FREEFALL_SIGNING=adhoc FREEFALL_LOCAL_SIGN=0 "$ROOT/app/scripts/bundle.sh"
 APP="$STAGE/Freefall.app"
 # Debug symbols carry this machine's build paths (object files, home folder):
 # strip them before signing. check_dmg.sh greps the result for the build root.

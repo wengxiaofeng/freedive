@@ -109,13 +109,25 @@ struct OverlayRootView: View {
                         .position(x: x, y: center.y)
                         .allowsHitTesting(false)
                 }
-                // Pill: centred on the body centre, its centre 22 pt + half height below it.
-                PillContent(model: model, time: pose.time)
-                    .background(GeometryReader { g in
-                        Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
-                    })
-                    .frame(width: 600, height: 60)
-                    .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
+                if let c = model.confirm, c.isSkillPreview {
+                    // Keep the review still and fully on-screen even when
+                    // the companion is near a corner or follows the mouse.
+                    SkillPreviewCard(request: c, remaining: c.remaining(at: pose.time),
+                                     onApprove: { model.answerConfirm(true, source: $0) },
+                                     onCancel: { model.answerConfirm(false) })
+                        .frame(width: min(450, size.width * 0.9), height: min(280, size.height * 0.8))
+                        .background(GeometryReader { g in
+                            Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
+                        })
+                        .position(x: size.width / 2, y: size.height / 2)
+                } else {
+                    PillContent(model: model, time: pose.time)
+                        .background(GeometryReader { g in
+                            Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
+                        })
+                        .frame(width: 600, height: 60)
+                        .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
+                }
             }
         }
         .coordinateSpace(name: "overlay")

@@ -67,6 +67,19 @@ struct PopoverView: View {
 
     private var activity: some View {
         VStack(spacing: 0) {
+            if let status = state.localTextWatch {
+                Divider().overlay(P.hairline)
+                localTextStatus(status).padding(14)
+            } else if state.status == .connected, state.label == .watching {
+                Divider().overlay(P.hairline)
+                Label("Watching for one alert. Any follow-up needs your approval.", systemImage: "eye")
+                    .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+                    .padding(14)
+            }
+            ForEach(state.watchReviews.items) { review in
+                Divider().overlay(P.hairline)
+                watchReview(review).padding(14)
+            }
             if let a = state.answer {
                 Divider().overlay(P.hairline)
                 answerCard(a).padding(14)
@@ -78,6 +91,47 @@ struct PopoverView: View {
             Divider().overlay(P.hairline)
             recent.padding(14)
         }
+    }
+
+    private func localTextStatus(_ status: LocalTextWatchStatus) -> some View {
+        let message: String = switch status {
+        case .watching: "Looking for text on this Mac for up to two minutes. Screen sharing stays as configured."
+        case .found: "Text found on your shared screen. Freefall only pointed at it."
+        case .timedOut: "No matching text found in two minutes."
+        case .failed: "This Mac couldn’t recognize the text. Try again."
+        case .missingTerm: "Enter the text to find, such as /ocr Download complete or /找字 下载完成."
+        case .unavailable: "Connect to an idle local brain and share your screen. Keep Freefall windows and password managers hidden."
+        case .cancelled: "Stopped looking for text."
+        }
+        return HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "text.viewfinder").foregroundStyle(P.canopy)
+            Text(message).font(T.callout).foregroundStyle(P.ink)
+                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            Button(status == .watching ? "Stop" : "Dismiss") {
+                state.session?.stopLocalTextWatch()
+                state.localTextWatch = nil
+            }.buttonStyle(LinkButton())
+        }
+    }
+
+    private func watchReview(_ item: WatchFollowUp) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionHeader(text: "Watch matched · review #\(item.taskID)")
+            // Let the enclosing ScrollView show the entire action before
+            // the buttons. Treat the preview as plain text, never a link.
+            Text(verbatim: item.preview).font(T.body).foregroundStyle(P.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                Button("Continue") { state.review(item, approved: true) }.buttonStyle(SecondaryButton())
+                Button("Dismiss") { state.review(item, approved: false) }.buttonStyle(LinkButton())
+                if state.watchReviews.pending?.id == item.id {
+                    Text("Sending…").font(T.caption).foregroundStyle(P.ink2)
+                }
+            }.disabled(!state.canReview(item))
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
     }
 
     var statusText: (String, Color) {
@@ -176,10 +230,22 @@ struct PopoverView: View {
             .help("Talk: hold \(state.companion.talk.display)")
             TextField("Ask Freefall to do something", text: $state.draft)
                 .textFieldStyle(.plain)
+                .help("Try “/watch the download finishes” for a one-time alert. Selected screens go to your model. Freefall won't click or type.")
                 .font(T.body)
                 .foregroundStyle(P.ink)
                 .focused($askFocused)
                 .onSubmit { state.ask(state.draft) }
+            if state.draft.isEmpty {
+                Button {
+                    state.draft = "/ocr "
+                    askFocused = true
+                } label: {
+                    Image(systemName: "text.viewfinder").foregroundStyle(P.ink2).frame(width: 24, height: 28)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Find text on this Mac")
+                .help("Find text locally with /ocr or /找字. Uses shared frames and only points at the match.")
+            }
         }
         .padding(.leading, 6)
         .padding(.trailing, 8)

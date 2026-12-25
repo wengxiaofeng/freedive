@@ -1,8 +1,10 @@
 #!/bin/sh
 # Build Freefall.app and FixtureApp.app into app/build/.
 #
-#   scripts/bundle.sh                  release build, ad-hoc signature
+#   scripts/bundle.sh                  release build, stable local signature
 #   FREEFALL_CONFIG=debug scripts/bundle.sh debug build (faster, smaller disk use)
+#   FREEFALL_BUNDLE_OUT=/path/to/new-folder scripts/bundle.sh
+#                                      isolated output, refuses existing folders
 #   FREEFALL_SIGN_ID="Developer ID Application: Name (TEAMID)" scripts/bundle.sh
 #                                      Developer ID signature with hardened runtime
 #                                      and a secure timestamp (ready to notarize)
@@ -16,7 +18,7 @@
 #                                      exactly one, else a self-signed one that
 #                                      local-identity.sh creates in its own keychain.
 #                                      FREEFALL_LOCAL_SIGN=1 is the older name.
-#   FREEFALL_SIGNING=adhoc (the default here, and `make app-adhoc`)
+#   FREEFALL_SIGNING=adhoc scripts/bundle.sh (also `make app-adhoc`)
 #                                      ad-hoc signature: every rebuild drops the
 #                                      permissions. The DMG build (scripts/build_dmg.sh)
 #                                      never uses a local identity.
@@ -29,12 +31,21 @@ cd "$(dirname "$0")/.."
 CONFIG="${FREEFALL_CONFIG:-release}"
 SIGN_ID="${FREEFALL_SIGN_ID:-}"
 OUT="build"
+if [ -n "${FREEFALL_BUNDLE_OUT:-}" ]; then
+  OUT="$FREEFALL_BUNDLE_OUT"
+  # Reserve a fresh directory before writing any packages. A typo must
+  # never replace another build or a user's installed application.
+  mkdir "$OUT" || { echo "Specify a new output folder with an existing parent." >&2; exit 2; }
+fi
 # A secure timestamp needs a certificate Apple's timestamp server accepts; a local one has none.
 TIMESTAMP="--timestamp"
 SIGN_KC=""
 # The user's keychain search list, one path per line, without the quotes
 # `security list-keychains` prints around each.
-keychains() { security list-keychains -d user | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//'; }
+keychains() {
+  entries="$(security list-keychains -d user)" || return 1
+  printf '%s\n' "$entries" | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//'
+}
 # Set the search list to the paths on stdin, each one argument (never eval).
 set_keychains() {
   set --
@@ -43,6 +54,15 @@ set_keychains() {
   done
   security list-keychains -d user -s "$@"
 }
+# Creation adds a keychain to the search list. Restore the list immediately,
+# before compiling. Later builds pass the existing keychain to codesign.
+local_identity() (
+  if [ ! -f "$LOCAL_KC" ]; then
+    OLD_KCS="$(keychains)"
+    trap 'printf "%s\n" "$OLD_KCS" | set_keychains' EXIT
+  fi
+  scripts/local-identity.sh
+)
 # Which stable identity. Reads `security find-identity -v -p codesigning` on
 # stdin; $1 is 1 when the local signing keychain already exists. Prints
 # "local", or "dev <SHA-1> <name>" for the only Apple Development identity.
@@ -58,7 +78,7 @@ sign_choice() {
   fi
 }
 
-SIGNING="${FREEFALL_SIGNING:-adhoc}"
+SIGNING="${FREEFALL_SIGNING:-stable}"
 [ "${FREEFALL_LOCAL_SIGN:-0}" = 1 ] && SIGNING=stable
 case "$SIGNING" in
   adhoc|stable) ;;
@@ -71,7 +91,11 @@ if [ -n "$SIGN_ID" ]; then
 elif [ "$SIGNING" = stable ]; then
   have_local=0
   [ -f "$LOCAL_KC" ] && have_local=1
-  choice="$(security find-identity -v -p codesigning 2>/dev/null | sign_choice "$have_local")"
+  identities=""
+  if [ "$have_local" = 0 ]; then
+    identities="$(security find-identity -v -p codesigning)"
+  fi
+  choice="$(printf '%s\n' "$identities" | sign_choice "$have_local")"
   TIMESTAMP="--timestamp=none"  # a local build needs no secure timestamp (and no network)
   case "$choice" in
     dev\ *)
@@ -79,19 +103,15 @@ elif [ "$SIGNING" = stable ]; then
       SIGNED_WITH="your Apple Development identity ($(printf '%s\n' "$choice" | cut -d' ' -f3-))"
       ;;
     *)
-      # Read before local-identity.sh: creating its keychain adds it to the list.
-      OLD_KCS="$(keychains)"
-      trap 'printf "%s\n" "$OLD_KCS" | set_keychains' EXIT
-      SIGN_ID="$(scripts/local-identity.sh)"
+      SIGN_ID="$(local_identity)"
       SIGN_KC="$LOCAL_KC"
       SIGNED_WITH="the local identity \"Freefall Local Signing\" (its own keychain, $LOCAL_KC)"
-      # codesign only finds identities on the user's keychain search list, so add
-      # the signing keychain while this script runs; the trap puts the list back.
-      printf '%s\n%s\n' "$OLD_KCS" "$SIGN_KC" | set_keychains
-      echo "    While it builds, this keychain is added to your keychain search list (security list-keychains);"
-      echo "    your list is put back when the build ends."
       ;;
   esac
+  if [ "${#SIGN_ID}" -ne 40 ] || ! printf '%s\n' "$SIGN_ID" | grep -Eq '^[[:xdigit:]]{40}$'; then
+    echo "error: no valid stable signing identity. Refusing to fall back to ad hoc." >&2
+    exit 1
+  fi
 fi
 
 sign() {
@@ -106,8 +126,7 @@ BIN="$(swift build -c "$CONFIG" --show-bin-path)"
 
 make_app() {
   name="$1"; exe="$2"; plist="$3"; ents="$4"; icon="${5:-}"
-  app="$OUT/$name.app"
-  rm -rf "$app"
+  app="$STAGE/$name.app"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$BIN/$exe" "$app/Contents/MacOS/$name"
   cp "$plist" "$app/Contents/Info.plist"
@@ -125,22 +144,40 @@ make_app() {
   else
     codesign --force --options runtime --entitlements "$ents" --sign - "$app"
   fi
-  codesign --verify --strict "$app"
-  echo "    built $app ($(codesign -dv "$app" 2>&1 | grep -E '^(Identifier|Signature)' | tr '\n' ' '))"
+  if [ -n "$SIGN_KC" ]; then
+    codesign --verify --strict -R="certificate leaf = H\"$SIGN_ID\"" "$app"
+  else
+    codesign --verify --strict "$app"
+  fi
+  echo "    built $OUT/$name.app ($(codesign -dv "$app" 2>&1 | grep -E '^(Identifier|Signature)' | tr '\n' ' '))"
 }
 
 mkdir -p "$OUT"
+# Finish signing and verification before replacing any working installation.
+STAGE="$(mktemp -d "$OUT/.signing.XXXXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
 make_app "Freefall" FreefallApp Resources/Freefall-Info.plist Resources/Freefall.entitlements Resources/AppIcon.icns
 make_app "FixtureApp" FixtureApp Resources/FixtureApp-Info.plist Resources/FixtureApp.entitlements
 # Headless client next to the apps, same signature.
-cp "$BIN/freefall-client" "$OUT/freefall-client"
+cp "$BIN/freefall-client" "$STAGE/freefall-client"
 if [ -n "$SIGN_ID" ]; then
-  sign --force --options runtime "$TIMESTAMP" --sign "$SIGN_ID" "$OUT/freefall-client"
+  sign --force --options runtime "$TIMESTAMP" --sign "$SIGN_ID" "$STAGE/freefall-client"
 else
-  codesign --force --options runtime --sign - "$OUT/freefall-client"
+  codesign --force --options runtime --sign - "$STAGE/freefall-client"
 fi
-
-plutil -lint "$OUT/Freefall.app/Contents/Info.plist" "$OUT/FixtureApp.app/Contents/Info.plist" >/dev/null
+codesign --verify --strict "$STAGE/freefall-client"
+plutil -lint "$STAGE/Freefall.app/Contents/Info.plist" "$STAGE/FixtureApp.app/Contents/Info.plist" >/dev/null
+for product in FixtureApp.app freefall-client Freefall.app; do
+  if [ -z "${FREEFALL_BUNDLE_OUT:-}" ] && [ -e "$OUT/$product" ]; then
+    mv "$OUT/$product" "$STAGE/old-$product"
+  fi
+  if ! mv "$STAGE/$product" "$OUT/$product"; then
+    if [ -e "$STAGE/old-$product" ]; then
+      mv "$STAGE/old-$product" "$OUT/$product" || trap - EXIT
+    fi
+    exit 1
+  fi
+done
 echo "==> done: $OUT/Freefall.app $OUT/FixtureApp.app $OUT/freefall-client"
 if [ -z "$SIGN_ID" ]; then
   echo "    signing: ad hoc. Each rebuild drops macOS permissions (Screen Recording, Accessibility, Microphone)."

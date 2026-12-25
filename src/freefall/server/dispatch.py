@@ -1,10 +1,11 @@
 """Per-run bridge from the streaming planner to an acknowledging client."""
 
+import asyncio
 import base64
 import math
 import os
 import uuid
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from io import BytesIO
 
 from PIL import Image
@@ -12,7 +13,10 @@ from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.events import sync_held
 from ..act.executor import Executor, ExecResult
-from ..brain.loop import NO_ACKNOWLEDGEMENT, STOPPED_BEFORE_SEND, Brain
+from ..brain.loop import AX_UNCERTAIN, NO_ACKNOWLEDGEMENT, STOPPED_BEFORE_SEND, Brain
+from ..capture.keyframes import mapping_changed
+from ..capture.ring import shows_after
+from ..capture.targets import CONTACT, stale, wait_for_mapping
 from ..clock import ActionTiming
 from ..commands import (
     COORD_VERBS,
@@ -29,6 +33,9 @@ from ..platforms import resolve_platform
 from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
 from ..tasks.routines import Recording
+from . import shortcuts
+from .browser import BrowserRun
+from .local_tabs import TabAction
 
 
 def target(cmd, frame):
@@ -83,39 +90,6 @@ def crop_png(frame, a):
     except Exception:
         return None
     return dict(png=base64.b64encode(buf.getvalue()).decode("ascii"), width=crop.width, height=crop.height)
-
-
-# Coordinate lines that post no input and read the turn's own frame (the
-# brain crops inspect's zoom from it before the client runs the line): a
-# screen that changed since cannot make them act on the wrong thing.
-READS_ITS_FRAME = frozenset({"inspect"})
-
-
-def stale(cmd, frame, latest, now):
-    if cmd.verb in ELEMENT_REF_VERBS:
-        return False  # the client re-reads the element itself before acting
-    if cmd.verb in READS_ITS_FRAME:
-        return False  # posts no input; its zoom comes from the turn's own frame (public #938)
-    point = target(cmd, frame)
-    if not point or latest is frame or now - frame.t <= 1.5:
-        return False
-    if (frame.width, frame.height, frame.meta.get("display")) != (
-        latest.width,
-        latest.height,
-        latest.meta.get("display"),
-    ):
-        return True
-    if frame.jpeg == latest.jpeg:
-        return False
-    x, y = point["x"], point["y"]
-    u, v = cmd.args.get("x2", x), cmd.args.get("y2", y)
-    box = (min(x, u) - 8, min(y, v) - 8, max(x, u) + 9, max(y, v) + 9)
-
-    def pixels(f):
-        with Image.open(BytesIO(f.jpeg)) as im:
-            return im.crop(box).tobytes()
-
-    return pixels(frame) != pixels(latest)
 
 
 def _reported_name(name: str) -> str:
@@ -282,10 +256,22 @@ class WireSink(Executor):
         # Set when a scripted planner drives this sink: its lines never leave dry-run.
         self.scripted = scripted
         self.clipboard_said = False
+        self.navigation: TabAction | BrowserRun | None = None
         # The brain's stop check (SessionBrain sets it): asked again after the
         # last await before a line is posted.
         self.stopping = lambda: False
         self.releasing = lambda: False
+
+    @contextmanager
+    def bind_navigation(self, operation: TabAction | BrowserRun | None):
+        """Only one verified local operation can own this run's wire commands."""
+        if self.navigation is not None:
+            raise RuntimeError("another navigation is already in progress")
+        self.navigation = operation
+        try:
+            yield
+        finally:
+            self.navigation = None
 
     async def execute(self, cmd, frame):
         s = self.s
@@ -305,8 +291,6 @@ class WireSink(Executor):
                 s.last_scroll = (s.clock.now(), cmd.args["dx"], cmd.args["dy"])
             return res
         s.validate_mode(s.mode)
-        if stale(cmd, frame, s.ring.newest(), s.clock.now()):
-            return ExecResult(cmd, error="stale_target")
         if cmd.verb == "inspect":
             await s.emit("ink.draw", shape="rect", params=cmd.args, color="#4285ff", ttl_ms=1200)
         item = dict(
@@ -338,8 +322,14 @@ class WireSink(Executor):
             # The user said yes to this line: the client types into a
             # password field only then.
             item["confirmed"] = True
+        if "shortcut_title" in cmd.args:
+            if not s.checks_menu_shortcuts(s.mode) or cmd.verb != "press" or self.navigation is not None:
+                return ExecResult(cmd, error="shortcut_unavailable")
+            item["shortcut_title"] = cmd.args["shortcut_title"]
         decided = s.clock.now()
         await s.label("Working")
+        if cmd.verb in CONTACT or "_hold_at" in cmd.args:
+            await wait_for_mapping(s.ring, frame)
         if self.stopping():
             # A stop or interrupt landed while the label went out: post nothing.
             return ExecResult(cmd, error=STOPPED_BEFORE_SEND)
@@ -347,6 +337,21 @@ class WireSink(Executor):
             # A hold can arrive during the gate, confirmation or label. Even
             # after recovery this line still belongs to its pre-hold frame.
             return ExecResult(cmd, error=s.held_message())
+        if stale(cmd, frame, s.ring.newest(), s.clock.now()):
+            return ExecResult(cmd, error="stale_target")
+        operation = self.navigation
+        if isinstance(operation, BrowserRun):
+            binding = operation.binding(cmd, s.cmd_id)
+            if binding is None:
+                return ExecResult(cmd, error=STOPPED_BEFORE_SEND)
+            item["browser"] = binding
+        elif isinstance(operation, TabAction):
+            if not operation.accepts(cmd) or frame.seq != operation.seq or not operation.current():
+                return ExecResult(cmd, error=STOPPED_BEFORE_SEND)
+            if operation.query_id:
+                item["tab_query_id"] = operation.query_id
+            operation.cmd_id = s.cmd_id
+            operation.sent_seq = s.ring.seq
         s.sent_cmd_id = s.cmd_id
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
         if reply is None:
@@ -354,9 +359,20 @@ class WireSink(Executor):
             # told that, not "it failed", so it checks the screen instead of
             # repeating a click that already happened.
             return ExecResult(cmd, error=NO_ACKNOWLEDGEMENT)
-        if not isinstance(reply, dict) or reply.get("ok") is not True:
+        if isinstance(operation, TabAction):
+            # A tab grant is single-use. Never pass a refusal into a generic
+            # retry path, even if it resembles a field or focus error.
+            operation.verified = operation.acknowledged(reply)
+            if not operation.verified:
+                error = "tab_selection_unverified" if operation.query_id else "app_open_unverified"
+                return ExecResult(cmd, error=error)
+        elif not isinstance(reply, dict) or reply.get("ok") is not True:
             error = reply.get("error") if isinstance(reply, dict) else None
+            if error == AX_UNCERTAIN:
+                return ExecResult(cmd, error=error, posted_client_t=_posted_time(reply.get("at")))
             return ExecResult(cmd, error=error or "refused by the app")
+        elif isinstance(operation, BrowserRun) and not operation.acknowledge(reply):
+            return ExecResult(cmd, error="browser_unverified")
         if cmd.verb in MUTATING:
             acked = s.clock.now()
             s.acted.append((acked, cmd.verb, cmd.raw))
@@ -375,11 +391,7 @@ class WireSink(Executor):
             await s.emit("say", text=CLIPBOARD_NOTICE)
         if cmd.verb == "scroll":  # "again" / "a little more" repeat it (instant.py)
             s.last_scroll = (s.clock.now(), cmd.args["dx"], cmd.args["dy"])
-        at = reply.get("at")
-        client_t = (
-            float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) else None
-        )
-        result = ExecResult(cmd, posted_t=s.clock.now(), posted_client_t=client_t)
+        result = ExecResult(cmd, posted_t=s.clock.now(), posted_client_t=_posted_time(reply.get("at")))
         observed = reply.get("observed")
         if cmd.verb == "open" and isinstance(observed, dict) and observed.get("open") in OPEN_KINDS:
             result.opened_kind = observed["open"]
@@ -392,12 +404,14 @@ class WireSink(Executor):
 
 # Client refusals the planner can work around. Nothing was posted for any of
 # them, so another turn is safe. A safety denial, a failed post or anything
-# unknown still stops the task, and so does every refusal in Drive mode, where
-# the real pointer and keyboard are in play.
+# unknown still stops the task. Drive only recovers from a menu lookup
+# that failed before the first key could go down.
 # What a client's `observed.open` may say an `open` opened (docs/PROTOCOL.md).
 OPEN_KINDS = frozenset({"app", "folder", "url", "draft"})
 
 RECOVERY_HINTS = {
+    "shortcut_unavailable": "The intended shortcut could not be verified in this window. No keys were sent. "
+    "Do not repeat it or try different keys. Use a visible control in the current window instead.",
     "no_target_app": 'no app is receiving input yet. Write open "App name" for the app you need, or click '
     "inside one of its windows first; system-wide shortcuts such as Spotlight do not work here.",
     "open_not_found": "no app or folder has that name on this computer. Use the exact app name, or do the job "
@@ -438,6 +452,8 @@ def _cmd_serial(cmd_id) -> int:
 
 def recoverable(error, mode):
     """The planner hint for a client refusal it may recover from, else None."""
+    if mode == "drive" and error == "shortcut_unavailable":
+        return RECOVERY_HINTS[error]
     if not isinstance(error, str) or mode not in ("background", "dry-run"):
         return None
     code = next((code for text, code in WINDOWS_REFUSALS.items() if error.startswith(text)), error.split(":")[0])
@@ -493,6 +509,10 @@ def posted_nothing(error, cmd, session):
     return held_back(error, session, None) or bool(covered(error, cmd, session) or recoverable(error, session.mode))
 
 
+def _posted_time(at):
+    return float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) else None
+
+
 def client_to_session(at, frame):
     """A client-clock time on the session clock, offset by the newest frame
     (its client timestamp vs when it reached the brain; on loopback the
@@ -522,6 +542,46 @@ class SessionBrain(Brain):
         if super()._may_have_sent(cmd, error):
             return True
         return bool(covered(error, cmd, self.executor.s)) and in_parts(cmd)
+
+    async def _fresh_after_input(self, frame, *, uncertain=False):
+        """A later JPEG can still contain pixels captured before the input."""
+        s = self.executor.s
+        posted = self._last_dispatch_client_t
+        if posted is None:
+            return False
+        # A normal key ACK can arrive after its first reaction. An uncertain
+        # AX click requires a new capture following the timeout itself.
+        seen, start = (s.ring.seq, s.clock.now()) if uncertain else (frame.seq, self._last_dispatch_t)
+        if start is None:
+            return False
+
+        def received(candidate):
+            # An AX timeout is ambiguous. If this client sends metadata, use
+            # the full recovery deadline rather than guess when it runs late.
+            return candidate.seq > seen and (not frame.meta.get("meta_received") or candidate.meta.get("meta_received"))
+
+        try:
+            async with asyncio.timeout(5):
+                while not self.killswitch.stopped:
+                    f = await s.ring.wait_for(received, 5)
+                    if f is None or s.frame_hold(frame) or s.frame_hold(f):
+                        return False
+                    seen = f.seq
+                    await s.ring.wait_metadata(f, frame)
+                    if "captured" in frame.meta and "captured" not in f.meta:
+                        continue
+                    if (
+                        s.frame_hold(frame)
+                        or s.frame_hold(f)
+                        or f.meta.get("hold_generation", 0) != frame.meta.get("hold_generation", 0)
+                        or (uncertain and mapping_changed(frame, f))
+                    ):
+                        return False
+                    if shows_after(f, start, posted) and f is s.ring.newest():
+                        return True
+        except TimeoutError:
+            pass
+        return False
 
     def frontmost_app(self):
         """The client's last report (client.state); None in Private mode when
@@ -619,6 +679,25 @@ class SessionBrain(Brain):
     async def _start_retry(self, cmd, frame) -> None:
         await self._start_cmd(cmd, frame)
 
+    async def dispatch_tab(self, action: TabAction, frame, index: int, element=None):
+        """Run one tab command through the ordinary gate with its verified AX target."""
+        if self.elements:
+            self._bind_table(self.elements.for_frame(frame.width, frame.height), frame.seq)
+        now = self.clock.now()
+        cmd = action.command
+        timing = ActionTiming(1, index, cmd.raw, frame.t, now, now, now, now)
+        with self.executor.bind_navigation(action):
+            if element is None:
+                await self._dispatch(cmd, timing, frame)
+                return
+            plan = self._plan(cmd)
+            plan["targets"].append(element)
+            assessment = asyncio.create_task(self.gate.assess(cmd, frame, f"Task: {self.task}", **plan))
+            try:
+                await self._dispatch(cmd, timing, frame, assessment, plan)
+            finally:
+                assessment.cancel()
+
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
         if cmd.verb == "point" or self.refuses(cmd):
             # Not sent to the client: the pointer lane returns lines, and each
@@ -663,7 +742,7 @@ class SessionBrain(Brain):
             # decides what happens next.
             return
         error = timing.extra.get("error")
-        if error and (cmd.verb in draw.ALL_DRAW_VERBS or cmd.verb in READS_ITS_FRAME):
+        if error and (cmd.verb in draw.ALL_DRAW_VERBS or cmd.verb == "inspect"):
             # A drawing the client could not show (over a password field, too
             # many on screen, drawing paused), or an inspect the client failed:
             # the model gets the feedback line, nothing was acted on, the run
@@ -685,8 +764,31 @@ class SessionBrain(Brain):
                 # a third time.
                 self._turn_actions.pop()
             self.interrupt("command rejected")
+            if self.executor.navigation is not None:
+                return  # One AX grant, no planner recovery or second attempt.
             if held_back(error, s, frame):
                 pass  # the next turn waits for the pictures, at most frames_held_max_s
+            elif (
+                error == AX_UNCERTAIN
+                and s.mode == "background"
+                and resolve_platform(s.platform) == "macos"
+                and s.sent_cmd_id == s.cmd_id
+                and self._turn_no > 0
+                and cmd.verb in {"click", "el_press"}
+                and cmd.args.get("count", 1) == 1
+                and cmd.args.get("button", "left") == "left"
+                and not self._sent
+                and not self.gate.held
+                and self._recoveries < MAX_RECOVERIES
+            ):
+                # AXPress can time out even if the app applied it. Drop the tail,
+                # keep the repeat guard armed and let the acting planner see the
+                # result. Never turn this into a click fallback or a "not sent".
+                self._recoveries += 1
+                self._refused_may_have_run = True
+                self._review.unconfirmed_click(cmd, self._turn_no, self._hit)
+                if not await self._fresh_after_input(frame, uncertain=True):
+                    self.killswitch.trigger("no fresh frame for the unconfirmed click")
             elif error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
@@ -709,6 +811,14 @@ class SessionBrain(Brain):
         elif cmd.verb in MUTATING:
             self._recoveries = 0
             self._refused_line = None
+            if "shortcut_title" in cmd.args and not cmd.args.get("ax_selection"):
+                if not await self._fresh_after_input(frame):
+                    self.killswitch.trigger("no fresh frame after shortcut")
+                    return
+                self.feedback.append(
+                    f"Check the effect of {cmd.as_written} on this screen. Verify the expected control and focus "
+                    "before continuing. If missing, use a visible control instead of repeating the shortcut."
+                )
             if self.recording is not None and timing.extra.get("verdict") in ("allow", "confirm"):
                 hit = None
                 if cmd.verb in COORD_VERBS:
@@ -779,7 +889,22 @@ class SessionBrain(Brain):
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
 
     async def _turn(self, turn):
-        result = await super()._turn(turn)
+        s = self.executor.s
+        menu = None
+        if self.cfg.menu_shortcuts and "ax.shortcuts" in s.capabilities and not self._stopping():
+            # The same app can switch documents, selections or sheets. Scope
+            # its hints to this observation, never to the warm system prompt.
+            menu = shortcuts.menu_hint(await shortcuts.lookup(s, s.ring.newest())) or (
+                "No current menu bindings were verified. Use visible controls for this window."
+            )
+            self.hints.append(menu)
+            self.private_hints.append(menu)
+        try:
+            result = await super()._turn(turn)
+        finally:
+            if menu is not None:
+                self.hints.remove(menu)
+                self.private_hints.remove(menu)
         await self.report_updates()
         return result
 
@@ -788,7 +913,7 @@ class SessionBrain(Brain):
         await self.report_updates()
         return result
 
-    async def raw(self, lines):
+    async def raw(self, lines, *, navigation: BrowserRun | None = None, menu_title: str | None = None):
         frame = self.ring.newest()
         if not frame or not lines:
             raise ValueError("need a frame and at least one command")
@@ -806,20 +931,33 @@ class SessionBrain(Brain):
             )
         # The table read for this frame, as a planner turn waits for it
         # (BrainLoop._turn): the client sends it just after the frame.
-        table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
-        commands = [parse_line(line, width=frame.width, height=frame.height, elements=table) for line in lines]
+        # A bound browser open addresses a bundle, never an element or screen
+        # point. No late AX table can change its target. Keep the normal gate.
+        browser_open = navigation is not None and navigation.plan.receipts[0] in ("url", "app")
+        table = None
+        if self.elements:
+            table = (
+                self.elements.for_frame(frame.width, frame.height)
+                if browser_open
+                else await self.elements.wait_for(frame.seq, frame.width, frame.height)
+            )
+        self._bind_table(table, frame.seq)
+        commands = [parse_line(line, width=frame.width, height=frame.height, elements=self.table) for line in lines]
         if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
             raise ValueError("invalid command batch")
+        if menu_title is not None:
+            if len(commands) != 1 or commands[0].verb != "press" or navigation is not None:
+                raise ValueError("a menu binding requires one key chord")
+            commands[0].args["shortcut_title"] = menu_title
         self.task = "Direct commands"
         # The gate names what a pixel click lands on from this table (a
         # password field, a Pay button), as in a model turn.
-        self.table, self._table_for = table, frame.seq
         # Keys an earlier act holds down turn these lines into chords, as in a turn.
         self._planned_held = set(self.gate.held)
-        with self.acting():
+        with self.acting(), self.executor.bind_navigation(navigation):
             try:
                 for i, cmd in enumerate(commands, 1):
-                    if self.elements:
+                    if self.elements and not browser_open:
                         # The gate names what a pixel click lands on from this
                         # table (`_plan`, then the name and dialog floors). A
                         # direct command has no task words for the offline
@@ -828,8 +966,8 @@ class SessionBrain(Brain):
                         # the table for the newest frame: an earlier line of
                         # the batch may have opened a dialog.
                         newest = self.ring.newest() or frame
-                        self.table = await self.elements.wait_for(newest.seq, frame.width, frame.height)
-                        self._table_for = newest.seq
+                        table = await self.elements.wait_for(newest.seq, frame.width, frame.height)
+                        self._bind_table(table, newest.seq)
                     t = self.clock.now()
                     await self._dispatch(cmd, ActionTiming(1, i, cmd.raw, frame.t, t, t, t, t), frame)
                     last = self.timings[-1].extra

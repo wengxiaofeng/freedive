@@ -76,6 +76,24 @@ struct BrainReportedRecipientsTests {
         #expect(state.pendingText.isEmpty)  // sent
     }
 
+    @Test func speechOnARemoteBrainIsNotLocalToThisMac() {
+        let state = onboardingState()
+        state.provider = "Local"
+        state.brainURL = "wss://gpu-box.lan:8765/v1/session"
+        state.consent = Disclosure.Consent(accepted: Set(state.recipients(includeLive: false)))
+        var config = SessionConfig()
+        config.brainURL = URL(string: state.brainURL)!
+        let s = ClientSession(config: config)
+        state.session = s
+        state.wire(s)
+        s.events.connected(SessionCreated(session: "remote", provider: "ollama:local", decider: "local",
+                                         stt: "whisper-local", voice_local: true, screen_local: true))
+        #expect(state.status == .connected)
+        #expect(!state.voiceStaysLocal && state.brainReportsScreenLocal == false)
+        #expect(state.sendingText.contains("gpu-box.lan"))
+        #expect(!state.sendingText.contains("stay on this Mac"))
+    }
+
     /// Public #2045: the menu bar and its tooltip tell a cloud planner from
     /// cloud speech-to-text alone, only on the brain's word.
     @Test func cloudSpeechToTextAloneReadsAsVoice() {

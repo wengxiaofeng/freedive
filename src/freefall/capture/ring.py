@@ -111,6 +111,20 @@ class FrameRing:
     async def wait_first(self, timeout: float = 5.0) -> Frame | None:
         return await self.wait_for(lambda f: True, timeout)
 
+    async def wait_metadata(self, frame: Frame, reference: Frame | None = None) -> None:
+        """A socket JPEG and its metadata arrive separately. Wait only for
+        this frame's mapping, never borrow one from a different sequence.
+        Local capture returns fully formed frames with no client clock.
+        """
+        if "client_ts" not in frame.meta and not (reference and reference.meta.get("meta_received")):
+            return
+
+        def ready(f: Frame) -> bool:
+            return f is frame and ("captured" in f.meta or bool(f.meta.get("meta_received")))
+
+        if not ready(frame):
+            await self.wait_for(ready, META_GRACE_S)
+
     async def wait_change_after(self, t: float, timeout: float, client_t: float | None = None) -> Frame | None:
         """First frame marked changed that shows the screen after an action.
 

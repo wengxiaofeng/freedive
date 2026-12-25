@@ -1,6 +1,6 @@
 """Warm only the selected path: a session with the Codex planner starts its
-app-server when it opens, so the first request does not wait for it. One
-app-server, never two; nothing about the screen is sent; closing the session
+app-server and one empty thread when it opens. No turn or screen data is
+sent until a real request. One app-server, never two. Closing the session
 mid-start leaves no process; other planners start nothing. Stub Codex only."""
 
 import asyncio
@@ -59,6 +59,10 @@ def app_servers(codex):
     return [e for e in codex.entries() if e.get("argv", [None])[0] == "app-server"]
 
 
+def calls(codex, method):
+    return [e["in"]["params"] for e in codex.entries() if "in" in e and e["in"].get("method") == method]
+
+
 async def session(hub, work):
     with TemporaryDirectory(dir="/tmp") as tmp:
         async with (
@@ -108,7 +112,10 @@ def test_the_app_server_starts_when_the_session_opens_and_serves_the_first_task(
         assert s.warming is not None
         await asyncio.wait_for(asyncio.shield(s.warming), 30)
         assert len(app_servers(codex)) == 1  # started before any request
-        assert not [e for e in codex.entries() if "in" in e and e["in"].get("method") == "thread/start"]
+        (empty,) = calls(codex, "thread/start")
+        assert empty["ephemeral"] and empty["sandbox"] == "read-only"
+        assert "input" not in empty and "FixtureApp" not in str(empty)
+        assert not calls(codex, "turn/start")
         return await run_task(ws)
 
     async def go():
@@ -120,6 +127,9 @@ def test_the_app_server_starts_when_the_session_opens_and_serves_the_first_task(
     first, state = asyncio.run(go())
     assert state == "done"
     assert len(app_servers(codex)) == 1  # the task reused it
+    methods = [e["in"].get("method") for e in codex.entries() if "in" in e]
+    assert methods[: methods.index("turn/start")].count("thread/start") == 1
+    assert sum(e.get("argv", [])[:2] == ["features", "list"] for e in codex.entries()) == 1
     # A request that waited for a start would take at least START_S.
     assert first < START_S, f"first command {first * 1000:.0f} ms: the {START_S:.0f} s start was not hidden"
 
@@ -139,6 +149,33 @@ def test_a_request_during_the_start_waits_for_it_and_starts_no_second_one(codex)
     _, state = asyncio.run(go())
     assert state == "done"
     assert len(app_servers(codex)) == 1
+    assert sum(e.get("argv", [])[:2] == ["features", "list"] for e in codex.entries()) == 1
+
+
+def test_next_task_gets_an_empty_thread_while_idle(codex):
+    async def work(ws, s):
+        first = s.warming
+        await first
+        assert (await run_task(ws))[1] == "done"
+        async with asyncio.timeout(3):
+            while s.warming is first:
+                await asyncio.sleep(0.01)
+            await s.warming
+        assert len(calls(codex, "thread/start")) == 2
+        assert len(calls(codex, "turn/start")) == 1
+        assert (await run_task(ws, "find the search field"))[1] == "done"
+        turns = calls(codex, "turn/start")
+        assert [turn["threadId"] for turn in turns] == ["thr_1", "thr_2"]
+
+    async def go():
+        try:
+            await session(Hub(config(codex)), work)
+        finally:
+            await chatgpt.close_all()
+
+    asyncio.run(go())
+    assert len(app_servers(codex)) == 1
+    assert sum(e.get("argv", [])[:2] == ["features", "list"] for e in codex.entries()) == 1
 
 
 def test_closing_the_session_mid_start_leaves_no_app_server(codex):

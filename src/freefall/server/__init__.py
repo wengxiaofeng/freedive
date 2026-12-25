@@ -25,6 +25,7 @@ from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgra
 
 from ..config import ConfigError
 from ..redact import redact
+from ..tasks.routines import RoutineError
 from .dispatch import DryRunOnly, MissingKey
 from .session import Session
 
@@ -160,6 +161,13 @@ class Hub:
                     await s.emit("error", code="dry_run_only", message=str(exc))
                 except MissingKey as exc:
                     await s.emit("error", code="missing_key", message=str(exc))
+                except RoutineError as exc:
+                    # Only user-entered skill instructions have public
+                    # diagnostics. Never echo registered routines or payloads.
+                    if isinstance(msg, str) and json.loads(msg).get("type") == "input.text.append":
+                        await s.emit("error", code="bad_event", message=redact(str(exc))[:240])
+                    else:
+                        await s.emit("error", code="bad_event", message="Invalid event or busy session")
                 except ConfigError as exc:
                     # A model spec no request can use (public #2487): say what to
                     # fix, instead of the bad_event below and a client timeout.

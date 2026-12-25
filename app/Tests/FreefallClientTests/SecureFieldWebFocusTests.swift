@@ -83,6 +83,25 @@ import FreefallCore
         #expect(!t.log.contains("focusedApp"))
     }
 
+    @Test func theAppProbeAllowsOneBoundedReadWithoutReusingItsAnswerAcrossFrames() {
+        let budget = SecureFieldMask.focusBudget(.app(42))
+        #expect(budget > Double(SecureFieldMask.appFocusTimeout) && budget <= 0.25)
+        #expect(SecureFieldMask.focusBudget(.screen(front: 42)) == 0.1)
+        let t = Tree()
+        t.focused[42] = .value(10)
+        t.field(10, secure: false)
+        var reads = 0
+        var ops = t.ops
+        ops.role = { reads += 1; return t.role[$0] ?? .absent }
+        #expect(SecureFieldMask.focusedField(.app(42), ops) == .none)
+        #expect(reads == 1)
+        t.role[10] = .failed(.cannotComplete)
+        #expect(SecureFieldMask.focusedField(.app(42), ops) == .unknown)
+        #expect(reads == 2)
+        t.field(10, secure: true)
+        #expect(SecureFieldMask.focusedField(.app(42), t.ops) == .secure(Self.box))
+    }
+
     @Test func eachFocusedAppAnswerIsClassified() {
         let cases: [(Read<Int>, SecureFieldMask.FocusedField)] = [
             (.absent, .none), (.failed(.cannotComplete), .unknown), (.failed(.apiDisabled), .noAccess),

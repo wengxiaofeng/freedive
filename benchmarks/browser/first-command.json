@@ -1,0 +1,44 @@
+{
+  "before": {
+    "sample": "打开 Chrome 然后在百度搜索天气",
+    "variant": "codex-before",
+    "model": "chatgpt:default",
+    "effort": "low",
+    "turns": 1,
+    "synthetic": true,
+    "warm_ms": 2201.944,
+    "images": 1,
+    "event": "computer.commands",
+    "verb": "open",
+    "error": null,
+    "first_command_ms": 5123.384
+  },
+  "local_after": {
+    "turns": 0,
+    "n": 20,
+    "p50": 11.659,
+    "p95": 15.109,
+    "first_command_ms": [
+      10.982,
+      11.718,
+      10.941,
+      6.665,
+      13.744,
+      13.755,
+      21.2,
+      13.285,
+      11.921,
+      11.507,
+      10.455,
+      13.313,
+      15.109,
+      11.922,
+      10.159,
+      10.938,
+      11.315,
+      10.961,
+      11.6,
+      12.776
+    ]
+  }
+}

@@ -19,15 +19,17 @@ from .. import draw, instant
 from ..act.events import sync_held
 from ..app_notes import AppNotes
 from ..audio import local_speech
+from ..audio.finals import MAX_PENDING_FINALS, FallbackTranscripts
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
 from ..brain.loop import REFUSED_STUCK
+from ..brain.observation import watch_condition, watch_followup
 from ..brain.prompt import BACKGROUND_HINT
-from ..commands import PIXELS
-from ..config import split_spec
+from ..commands import PIXELS, coordinate_space
+from ..config import split_spec, uses_codex
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
@@ -38,26 +40,27 @@ from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..safety import egress
 from ..safety.gate import TypedLine
-from ..tasks import TaskStore
-from ..tasks.routines import Recording
+from ..tasks.routines import Recording, RoutineError
+from ..tasks.skills import Skill
 from ..typed_text import remember as remember_typed
 from ..typed_text import scrub as scrub_typed
 from ..elements import ElementStore
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
-from . import routines
+from .local_controls import response_seen
+from .revisions import TaskRevisions
+from .watch_actions import SessionTasks, WatchActions
+from . import browser, local_tabs, routines, routing, shortcuts
 
 HEADER = struct.Struct(">BdI")
 OVERLAY_CHARS = 40  # the app's overlay label (CompanionNotice.limit)
 ACTION_TIMES_KEPT = 200
 MODES = {"dry-run", "background", "drive", "guide"}
 GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
-# Planners with a local process to start before the first request (Codex's
-# app-server). HTTP providers already reuse one pooled connection.
-WARM_VENDORS = {"chatgpt", "codex"}
 TASK_HISTORY = 6  # earlier requests and how they ended, for follow-ups ("that game", "under that")
 HISTORY_TTL_S = 30 * 60  # an earlier task is context for half an hour
 MAX_MEMORY_CHARS = 2000
+MAX_PENDING_FOLLOWUPS = MAX_PENDING_FINALS - 1
 
 
 class LiveStartError(ValueError):
@@ -273,7 +276,10 @@ class Session:
         self._validated_jpeg: tuple[bytes, int, int] | None = None
         # task_ids: the brain's counter, shared by every session (Hub), so an
         # id is never reused after a reconnect (public #1039).
-        self.tasks = TaskStore(next_id=task_ids)
+        self.watch_actions = WatchActions()
+        self._skill_tasks: set[int] = set()
+        self.tasks = SessionTasks(self.watch_actions, next_id=task_ids)
+        self.revisions = TaskRevisions()
         self.mode = "dry-run"
         self.modes = {"dry-run"}
         self.consent = False
@@ -284,6 +290,15 @@ class Session:
         self.sent_cmd_id = None  # the last cmd_id sent in computer.commands (dispatch.py)
         self.pending = {}
         self.audio = bytearray()
+        # Bind speech to the run that was active on the first PCM packet.
+        # The same task id can be reactivated with a different job.
+        self._audio_target = None
+        self._audio_reference = None
+        self._fallback_transcripts = FallbackTranscripts()
+        self._fallback_reference = None
+        self._recording_release = None
+        self._fallback_release = None
+        self._early_stopped = False  # discard the rest until the talk keys come up
         # Push to talk ran past MAX_TALK_S: the rest is dropped and input.audio.end says so.
         self.audio_overflow = False
         self.job = None
@@ -315,11 +330,18 @@ class Session:
         self.fresh_after = None
         self.capture = None
         self.transcription = None
+        # Recognition may finish out of order. Only stop can overtake its
+        # predecessor. Keep every job reachable through stop and disconnect.
+        self._speech_tail = None
+        self._stop_checks = set()
         # Transcribes push to talk in the pause before the keys are released
         # (audio/early.py); one per recording, handed to listen() at the end.
-        # It only transcribes: nothing is planned or run before the release.
+        # A local stop word may stop the current Codex plan before release.
+        # All other requests wait for the release.
         self.early = None
         self.warming = None  # the chosen provider getting ready (warm_provider)
+        self._planner = None
+        self._planner_spec = None
         self.display = 0
         self.live = None
         # Live start attempts so far: a late stop of an older Live reports its
@@ -378,6 +400,8 @@ class Session:
         self._history = []  # (brain clock, mode, request, result, from_user)
         self.guide_history = []  # Guide mode: (question, what was said and shown), oldest first
         self.planning = None  # the Brain of the running task, for draw.event feedback
+        self._preparing = False  # waiting for a first frame or a local AX check
+        self._user_codex = False
         self.draw_notes = []  # draw.event feedback that arrived between tasks (next task's hints)
         self.guard_refresh = None
         self.guard_stopped = False
@@ -513,21 +537,34 @@ class Session:
             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
         )
         await self.emit("computer.label.updated", label=self.status)
-        if self.warming is None and split_spec(self.cfg.provider)[0] in WARM_VENDORS:
-            self.warming = asyncio.create_task(self.warm_provider())
+        if self.warming is None and uses_codex(self.cfg.provider):
+            self.warm_provider()
 
-    async def warm_provider(self):
-        """Get the configured planner ready while the user is still speaking:
-        for Codex, start its app-server now (shared, so a request that comes
-        first waits for this start instead of a second one). Only that local
-        process starts; nothing about the screen is sent. Any failure is left
-        for the first request to report, as before."""
+    def warm_provider(self):
+        """Reserve a blank thread using only static mode and capability flags.
+
+        A client can announce AX support before its first frame. Actual
+        element IDs are available only with the current frame's table.
+        """
         try:
-            await get_provider(self.cfg.provider, self.cfg).warm()
-        except asyncio.CancelledError:
-            raise
+            if self._planner is None:
+                self._planner = get_provider(self.cfg.provider, self.cfg)
+                self._planner_spec = self.cfg.provider
+            config = self.brain_config()
+            prompt = config.planner_prompt(
+                coordinate_space(self._planner, config.coordinate_space),
+                pointer=self.private_capture and (self.cfg.pointer or "").strip().lower() not in ("", "off", "none"),
+                elements=config.element_commands,
+            )
+            self.warming = self._planner.prepare_task(prompt)
         except Exception as exc:
             log(f"provider warm-up skipped: {type(exc).__name__}")
+
+    def _refill_planner(self, _job):
+        # Only a connected client owns a standby thread. close() drops its
+        # reference before cancelling a task, so shutdown cannot restart it.
+        if self._planner is not None and self._planner_spec == self.cfg.provider:
+            self.warm_provider()
 
     def media(self, msg):
         kind, ts, seq = HEADER.unpack_from(msg)
@@ -543,12 +580,21 @@ class Session:
             if len(payload) % 2:
                 self.drop_audio()
                 raise ValueError("invalid PCM16")
-            if self.audio_overflow:
-                return  # past the cap: dropped until input.audio.end, which says so
+            if self.audio_overflow or self._early_stopped:
+                return  # drop the rest of this recording until input.audio.end
+            if payload and not self.audio:
+                self._audio_target = self.speech_target()
+                self._fallback_transcripts.discard()
+                self._fallback_reference = None
+                if uses_codex(self.cfg.provider) and not self.turn_busy():
+                    self._audio_reference = self.speech_frame(self.ring.newest())
+                if self.can_steer():
+                    # First PCM, before VAD, early STT, or key release. The
+                    # client already guards late wire commands on key-down.
+                    self._recording_release = self.planning.pause_for_speech()
             if len(self.audio) + len(payload) > 24000 * 2 * MAX_TALK_S:
-                # Not an invalid event: the user just talked long. Nothing of
-                # this recording is transcribed or sent anywhere.
-                self.drop_audio()
+                # Drop the audio without resuming under a held talk key.
+                self.drop_audio(keep_hold=True)
                 self.audio_overflow = True
                 return
             self.audio.extend(payload)
@@ -610,9 +656,77 @@ class Session:
     def guard_tripped(self):
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
 
-    def drop_audio(self):
+    def speech_target(self):
+        return self.job, self.current, self.live_starts
+
+    def speech_frame(self, frame):
+        """A speech reference cannot cross a stop or a screen-privacy pause."""
+        if frame is None or self.guard_tripped() or self.frame_hold(frame) is not None:
+            return None
+        if self.fresh_after is not None and frame.t <= self.fresh_after:
+            return None
+        return frame
+
+    def matches_task(self, data):
+        # Older clients omit the field. An explicit empty id means that the
+        # request began while idle and must not revise a task started since.
+        return "expected_task_id" not in data or data["expected_task_id"] == str(self.current or "")
+
+    def can_steer(self):
+        if (
+            not (self._user_codex or self._preparing)
+            or self.planning is None
+            or self.stopping
+            or self.acting
+            or self.live is not None
+            or self.guard_tripped()
+            or self.current not in self.user_tasks
+        ):
+            return False
+        active = self.tasks.active()
+        return active is not None and active.id == self.current
+
+    async def user_request(self, text, *, reference=None):
+        """A new user task, or a correction to this user's running Codex plan."""
+        if await self.watch_actions.command(self, text) or await routines.manage(self, text):
+            return
+        # Stop belongs to the user's job, including local work and planner handoffs.
+        if (self.status == "Watching" or (self.current in self.user_tasks and self.live is None)) and is_stop(text):
+            await self.stop()
+            return
+        if (
+            watch_condition(text) is None
+            and self.can_steer()
+            and text.strip()
+            and not routines.match(self.routines, text)
+        ):
+            if self._preparing or self.planning.steer(text):
+                # A changed goal cannot teach a routine for the original title.
+                self.revisions.append(self.current, text)
+                self.planning.recording = None
+                self.release_fallback()
+                return
+        if reference is not None:
+            await self.start(text, user=True, reference=reference)
+        else:
+            await self.start(text, user=True)
+
+    def release_fallback(self):
+        self._fallback_transcripts.discard()
+        self._fallback_reference = None
+        if self._fallback_release:
+            self._fallback_release()
+            self._fallback_release = None
+
+    def drop_audio(self, *, keep_hold=False):
         """Discard the push to talk recording so far, and its early transcription."""
         self.audio.clear()
+        self._audio_reference = None
+        if not keep_hold:
+            self._audio_target = None
+            if self._recording_release:
+                self._recording_release()
+                self._recording_release = None
         if self.early is not None:
             self.early.cancel()
             self.early = None
@@ -623,9 +737,97 @@ class Session:
                 if not early_enabled(self.cfg):
                     return
                 self.early = EarlyTranscriber(make_stt(self.cfg.stt, self.cfg), 24000)
+                if self.can_steer() and voice_stays_local(self.cfg):
+                    self.early.on_pause = self.stop_on_pause
             except Exception:
                 return  # a bad setting or STT: transcribe at release as before
         self.early.feed(payload, self.audio)
+
+    async def stop_on_pause(self, text):
+        """Only a whole stop utterance can do anything before key release."""
+        if (
+            self.early is None
+            or self._audio_target != self.speech_target()
+            or not self.can_steer()
+            or not is_stop(text)
+        ):
+            return
+        # Transfer ownership before stop() drops the audio and cancels jobs.
+        # It must not cancel its own caller or transcribe trailing PCM twice.
+        self._early_stopped = True
+        self.early = None
+        self.track_stop_check(asyncio.current_task())
+        await self.stop()
+
+    def track_stop_check(self, task):
+        def finished(done):
+            self._stop_checks.discard(done)
+            if not done.cancelled() and (exc := done.exception()):
+                log(f"push to talk stop: {type(exc).__name__}")
+
+        self._stop_checks.add(task)
+        task.add_done_callback(finished)
+
+    def pending_speech(self):
+        if self._speech_tail and not self._speech_tail.done():
+            return self._speech_tail
+        return None
+
+    async def queue_full(self):
+        # Dropping a phrase such as "don't send it" is unsafe. On overload
+        # cancel the task, including any queued corrections, before resuming.
+        if len(self._stop_checks) < MAX_PENDING_FOLLOWUPS:
+            return False
+        await self.stop()
+        await self.emit("error", code="audio_busy", message="Speech queue full. Task stopped.")
+        return True
+
+    def queue_followup(self, previous, **request):
+        task = asyncio.create_task(self.followup(previous, self.speech_target(), **request))
+        self._speech_tail = task
+        self.track_stop_check(task)
+        return task
+
+    async def followup(self, previous, target, *, pcm=None, early=None, text=None):
+        """Recognize in parallel, commit in release order, never start a new task."""
+
+        def current():
+            return target == self.speech_target() and self.can_steer()
+
+        if not current():
+            return
+        if text is None:
+            try:
+                text = clean_transcript(await self.recognize(pcm, early))
+            except Exception:
+                # The client keeps only its latest recording. Asking it to
+                # recover an older one could silently drop a restriction.
+                if current():
+                    await self.stop()
+                    await self.emit("error", code="audio", message="Speech failed. Task stopped.")
+                return
+        if not current():
+            return
+        if is_stop(text):
+            await self.stop()
+            return
+        await asyncio.shield(previous)
+        if not current():
+            return
+        if self._fallback_release is not None:
+            # An older recording could have been a stop. Its fallback has
+            # already been replaced on the client, so do not resume.
+            await self.stop()
+            await self.emit("error", code="audio", message="Earlier speech failed. Task stopped.")
+            return
+        if not text:
+            return
+        try:
+            await self.user_request(text)
+        except ValueError:
+            if current():
+                await self.stop()
+                await self.emit("error", code="audio_busy", message="Correction failed. Task stopped.")
 
     async def transcribe(self, pcm: bytes) -> str:
         """The configured speech-to-text. When it cannot transcribe (no key,
@@ -653,21 +855,49 @@ class Session:
         """A transcript the app made on device after this brain could not
         transcribe the recording: the same path as this brain's own (noise
         tags dropped, a stop word stops, anything else is the user's task)."""
-        await self.listen(b"", transcript=text)
+        saved, self._fallback_reference = self._fallback_reference, None
+        reference = saved[1] if saved and saved[0] == self.speech_target() else None
+        await self.listen(b"", transcript=text, reference=reference)
 
-    async def listen(self, pcm, early=None, transcript: str | None = None):
+    async def recognize(self, pcm, early):
+        if early is not None:
+            # A local pause may already have yielded the entire request.
+            text = await early.take()
+            if text is not None:
+                if self.telemetry:
+                    self.telemetry.event("stt_early", wait_ms=round(early.stats.wait_ms, 1))
+                return text
+        # Silence is never transcribed (nor sent to a cloud speech service).
+        return await self.transcribe(pcm) if heard_speech(pcm, 24000) else ""
+
+    async def listen(
+        self,
+        pcm,
+        early=None,
+        transcript: str | None = None,
+        *,
+        target=None,
+        recording_id: str | None = None,
+        reference=None,
+    ):
+        if target is None:
+            target = self.speech_target()
+        elif target != self.speech_target() or self.stopping:
+            return
         try:
             failure = None
             text = transcript
-            if text is None and early is not None:
-                # Started in the pause before release; None when they spoke
-                # again after it, or it failed: then transcribe it all.
-                text = await early.take()
-                if text is not None and self.telemetry:
-                    self.telemetry.event("stt_early", wait_ms=round(early.stats.wait_ms, 1))
             if text is None:
-                # Silence is never transcribed (nor sent to a cloud speech service).
-                text = await self.transcribe(pcm) if heard_speech(pcm, 24000) else ""
+                try:
+                    text = await self.recognize(pcm, early)
+                except Exception:
+                    if target != self.speech_target() or self.stopping:
+                        return  # never request an Apple fallback on a later task
+                    if (valid := self.speech_frame(reference)) is not None:
+                        self._fallback_reference = target, valid
+                    raise
+            if target != self.speech_target() or self.stopping:
+                return  # late speech must not start, revise or stop another run
             # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
             # those are not a request, so nothing is planned for them.
             text = clean_transcript(text)
@@ -682,7 +912,7 @@ class Session:
                 await self.stop()
                 return
             if not self.guard_tripped():
-                await self.start(text, user=True)  # spoken by the user
+                await self.user_request(text, reference=self.speech_frame(reference))
         except MissingSTTKey as exc:
             await self.audio_error(
                 _fit(
@@ -693,15 +923,17 @@ class Session:
                 f"No key for {exc.vendor_label} speech to text. Add it in Settings > Models, or pick "
                 "a speech model on this Mac in Settings > Voice. You can still type.",
                 fallback=True,
+                recording_id=recording_id,
             )
         except SpeechOff:
-            # public #1220: a local planner sends no voice to a hosted service.
+            # A local planner and the Codex defaults both avoid hosted STT.
             await self.audio_error(
                 _fit("Pick a speech model in Settings > Voice.", "Voice is off. See Settings."),
-                "Your model runs on this computer, so push to talk does not send your voice to a hosted "
+                "Speech-to-text is off, so push to talk does not send your voice to a hosted "
                 "speech service. Pick a speech model on this computer in Settings > Voice, or set stt to "
                 "choose one. Nothing was sent. You can still type.",
                 fallback=True,
+                recording_id=recording_id,
             )
         except AudioTooLong as exc:
             # DeepSeek takes 120 s at most: say so instead of failing silently.
@@ -711,7 +943,12 @@ class Session:
                 f"{exc.limit_s:.0f} s at a time. Nothing was sent. Say it in shorter parts, or type it.",
             )
         except LocalSpeechError as exc:
-            await self.audio_error(_fit(str(exc), "Speech model not ready. See Settings."), exc.detail, fallback=True)
+            await self.audio_error(
+                _fit(str(exc), "Speech model not ready. See Settings."),
+                exc.detail,
+                fallback=True,
+                recording_id=recording_id,
+            )
         except MissingKey as exc:
             # Speech was recognized; the model has no key. Same code and words
             # as a typed request, so the app can send the user to Settings.
@@ -722,9 +959,12 @@ class Session:
                 failure or _transcription_error(self.cfg.stt, exc),
                 f"{type(exc).__name__}: {exc}"[:300],
                 fallback=failure is None,  # only when transcription itself failed
+                recording_id=recording_id,
             )
 
-    async def audio_error(self, short: str, detail: str, fallback: bool = False) -> None:
+    async def audio_error(
+        self, short: str, detail: str, fallback: bool = False, *, recording_id: str | None = None
+    ) -> None:
         """A push-to-talk failure: `short` is the whole line the app's overlay
         shows (at most OVERLAY_CHARS), `detail` the reason, kept for brain.log.
         `fallback`: this computer's speech-to-text could not transcribe the
@@ -732,7 +972,18 @@ class Session:
         (`speech_fallback`, Apple's on-device speech on macOS)."""
         self.last_error = detail
         log(f"push to talk: {short} {redact(detail)}" if detail != short else f"push to talk: {short}")
-        await self.emit("error", code="audio", message=short, **({"speech_fallback": True} if fallback else {}))
+        extra: dict[str, bool | str] = {}
+        if fallback:
+            self._fallback_transcripts.request(self.speech_target(), recording_id)
+            extra["speech_fallback"] = True
+            if recording_id is not None:
+                extra["recording_id"] = recording_id
+            if self.can_steer() and self.planning.speech_paused and self._fallback_release is None:
+                # Apple's local recognizer runs asynchronously *after* this
+                # failure. Stay frozen until a valid correction or stop. A
+                # timeout or unavailable fallback must not approve a click.
+                self._fallback_release = self.planning.pause_for_speech()
+        await self.emit("error", code="audio", message=short, **extra)
 
     async def receive(self, msg):
         if isinstance(msg, bytes):
@@ -773,6 +1024,21 @@ class Session:
                 # its capture time is known (_settle, ring.shows_after).
                 self.ring.notify()
             case "input.audio.end":
+                if (
+                    self._early_stopped
+                    or not self.matches_task(d)
+                    or (self._audio_target is not None and self._audio_target != self.speech_target())
+                ):
+                    self._early_stopped = self.audio_overflow = False
+                    self.drop_audio()
+                    return
+                # Bind fallback to this recording, even if a second one
+                # finishes before its recognition returns. Older clients omit it.
+                recording_id = d.get("recording_id")
+                if "recording_id" in d and (not isinstance(recording_id, str) or not 1 <= len(recording_id) <= 64):
+                    self.audio_overflow = False
+                    self.drop_audio()
+                    raise ValueError("invalid recording id")
                 if self.audio_overflow:
                     self.audio_overflow = False
                     self.drop_audio()
@@ -785,20 +1051,46 @@ class Session:
                 # Both are ordinary at the talk keys, not protocol errors: a
                 # tap shorter than the mic's start-up sends no PCM, and a
                 # second utterance can end while the first is transcribing.
-                if self.transcription and not self.transcription.done():
+                previous = self.pending_speech()
+                if previous and not (self.audio and self.can_steer() and voice_stays_local(self.cfg)):
                     self.drop_audio()  # never prepend it to the next utterance
                     await self.emit("error", code="audio_busy", message="Still transcribing, try again")
                     return
                 if not self.audio:
                     await self.emit("error", code="audio_empty", message="No audio: hold the talk keys")
                     return
-                # Where a spoken "click" lands: the pointer when the talk keys
-                # were released (instant commands).
-                self.request_pointer = _point(d.get("pointer"))
+                if previous and await self.queue_full():
+                    self._early_stopped = False  # this recording has already ended
+                    return
                 early, self.early = self.early, None
-                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early))
+                if early is not None:
+                    early.on_pause = None  # release owns the result now, even before take() starts
+                pcm, target = bytes(self.audio), self.speech_target()
+                reference, self._audio_reference = self._audio_reference, None
+                if previous:
+                    task = self.queue_followup(previous, pcm=pcm, early=early)
+                else:
+                    # Where a spoken "click" lands: the pointer when the talk keys
+                    # were released (instant commands).
+                    self.request_pointer = _point(d.get("pointer"))
+                    task = asyncio.create_task(
+                        self.listen(pcm, early, target=target, recording_id=recording_id, reference=reference)
+                    )
+                    self.transcription = self._speech_tail = task
+                if early is not None:
+                    # A stop may cancel the new task before take() runs.
+                    task.add_done_callback(lambda _: early.cancel())
+                if self._recording_release:
+                    # Transfer this recording's hold to its recognition task.
+                    # A second mic press owns a different hold. The callback
+                    # also fires for a task cancelled before its first await.
+                    release, self._recording_release = self._recording_release, None
+                    task.add_done_callback(lambda _: release())
                 self.audio.clear()
+                self._audio_target = None
             case "input.text.append":
+                if not self.matches_task(d):
+                    return
                 replay = d.get("replay", False)
                 if not isinstance(replay, bool):
                     raise ValueError("invalid replay flag")
@@ -810,6 +1102,35 @@ class Session:
                     required and (replay or spoken or not routines.match(self.routines, d["text"], exact=True))
                 ):
                     raise ValueError("unknown routine")
+                recording_id = d.get("recording_id")
+                if "recording_id" in d and (
+                    not spoken or not isinstance(recording_id, str) or not 1 <= len(recording_id) <= 64
+                ):
+                    raise ValueError("invalid recording id")
+                if spoken:
+                    if not self._fallback_transcripts.claim(self.speech_target(), recording_id):
+                        return
+                elif not replay and not required and d["text"].strip():
+                    # Supersede a delayed Apple callback, but only release
+                    # the pause once the new instruction has been accepted.
+                    self._fallback_transcripts.discard()
+                    self._fallback_reference = None
+                # A typed correction submitted during recognition must not be
+                # overwritten by an earlier voice correction arriving later.
+                if (
+                    not replay
+                    and not required
+                    and self.can_steer()
+                    and not is_stop(d["text"])
+                    and (previous := self.pending_speech())
+                ):
+                    if not await self.queue_full():
+                        pending = self.queue_followup(
+                            previous, text=clean_transcript(d["text"]) if spoken else d["text"]
+                        )
+                        release = self.planning.pause_for_speech()
+                        pending.add_done_callback(lambda _: release())
+                    return
                 if spoken:
                     # The app's on-device transcript of the push to talk this
                     # brain could not transcribe (`speech_fallback`): handled
@@ -819,7 +1140,10 @@ class Session:
                     self.request_pointer = _point(d.get("pointer"))
                     # Typed by the user, unless it is a History replay: a replayed
                     # title may be model text, so it never becomes a user task.
-                    await self.start(d["text"], user=not replay)
+                    if replay or required:
+                        await self.start(d["text"], user=not replay)
+                    else:
+                        await self.user_request(d["text"])
             case "client.state":
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
@@ -857,6 +1181,7 @@ class Session:
             case "computer.input.nack":
                 await self.stop()
                 if d.get("scope") == "escape":
+                    self._early_stopped = False  # the app cancelled recording without an end event
                     await self.live_stop()  # Esc twice ends the live session too
             case "routines.set":
                 if "routines" not in self.capabilities:
@@ -892,6 +1217,13 @@ class Session:
                 key = int(d["task_id"])
                 if not self.tasks.get(key):
                     raise ValueError("unknown task")
+                if key in self._skill_tasks and event["type"] == "task.activate":
+                    raise RoutineError("请重新输入技能名称和所需参数。")
+                if key in self.watch_actions.issued:
+                    if event["type"] == "task.activate":
+                        await self.watch_actions.command(self, f"/continue {key}")
+                        return
+                    self.watch_actions.pending.pop(key, None)
                 if self.current == key or (event["type"] == "task.activate" and self.job and not self.job.done()):
                     await self.stop()
                 if event["type"] == "task.activate":
@@ -933,7 +1265,7 @@ class Session:
             task_id=t.id,
             title=t.title,
             state="stopped" if t.id in self.stopped else t.status,
-            notes=self.tasks.notes(t.id),
+            notes=[self.revisions.public_text(t.id, line) for line in self.tasks.notes(t.id)],
             # "user": typed, spoken or re-activated in the app. The app's
             # memory keeps only these, never a task the model added.
             origin="user" if t.id in self.user_tasks else "model",
@@ -972,6 +1304,8 @@ class Session:
                 if not routine and self._published_tasks.get(t.id) == version:
                     continue
                 data = self.describe(t)
+                if "watch.review" in self.capabilities and t.id in self.watch_actions.pending and t.status == "queued":
+                    data["notes"] = self.watch_actions.preview(t.id)
                 if routine and data["state"] == "done":
                     # Always sent, even when "done" already went out without it.
                     data["routine"] = candidate.payload()
@@ -993,6 +1327,41 @@ class Session:
 
         return get_pointer(self.cfg.pointer, self.cfg)
 
+    def checks_menu_shortcuts(self, mode):
+        return (
+            not self.local
+            and mode in ("background", "drive")
+            and "ax.shortcut" in self.capabilities
+            and resolve_platform(self.platform) == "macos"
+        )
+
+    def brain_config(self):
+        cfg = self.cfg
+        return BrainConfig(
+            dry_run=self.mode == "dry-run",
+            max_turns=cfg.turns_for(self.mode),
+            progress_turns=4 if self.mode == "background" and not cfg.max_turns else 0,
+            max_seconds=cfg.max_seconds,
+            max_tokens=cfg.max_tokens,
+            task_max_requests=cfg.task_max_requests,
+            task_max_image_bytes=cfg.task_max_image_bytes,
+            frames_per_turn=cfg.frames_per_turn,
+            app_response_timeout_s=cfg.app_response_timeout_s,
+            coordinate_space=cfg.coordinate_space,
+            language=cfg.stt_language,
+            guide=self.mode == "guide",
+            platform=self.platform,
+            app_client=not self.local,
+            menu_shortcuts=self.checks_menu_shortcuts(self.mode),
+            element_commands=bool(self.target_app and ("ax.elements" in self.capabilities or self.elements.received)),
+            background=self.mode == "background",
+            private_drive=self.mode == "drive" and self.capture_mode == "app" and bool(self.target_app),
+            # Drawing is a client feature: only a client that says it
+            # draws (capability `draw`) gets shapes, cards and ink.
+            draw="draw" in self.capabilities and not self.local,
+            draw_visible="draw.visible" in self.capabilities and not self.local,
+        )
+
     def brain(self, provider=None, decider=None, planning=False, model=None):
         """planning=True: the provider writes the lines (a task), not the owner (`act`).
         model: a provider object to use instead of building one (instant commands)."""
@@ -1007,6 +1376,8 @@ class Session:
         sink = WireSink(self, scripted=planning and scripted(provider or cfg.provider))
         sync_held(sink.held, self.state.get("held", []))
         guide = self.mode == "guide"
+        if planning and model is None and (provider or cfg.provider) == self._planner_spec:
+            model = self._planner
         b = SessionBrain(
             provider=model or get_provider(provider or cfg.provider, cfg),
             decider=decision,
@@ -1016,31 +1387,13 @@ class Session:
             tasks=self.tasks,
             gate=WireGate(self, decision),
             printer=lambda _: None,
-            pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
+            pointer=None if guide or isinstance(model, NoModel) else self.pointer(),
             elements=self.elements if self.target_app and not self.local else None,
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
             frame_ready=lambda f: self.frame_hold(f) is None and (self.fresh_after is None or f.t > self.fresh_after),
-            config=BrainConfig(
-                dry_run=self.mode == "dry-run",
-                max_turns=cfg.turns_for(self.mode),
-                max_seconds=cfg.max_seconds,
-                max_tokens=cfg.max_tokens,
-                frames_per_turn=cfg.frames_per_turn,
-                app_response_timeout_s=cfg.app_response_timeout_s,
-                coordinate_space=cfg.coordinate_space,
-                language=cfg.stt_language,
-                guide=guide,
-                platform=self.platform,
-                app_client=not self.local,
-                background=self.mode == "background",
-                private_drive=self.mode == "drive" and self.capture_mode == "app" and bool(self.target_app),
-                # Drawing is a client feature: only a client that says it
-                # draws (capability `draw`) gets shapes, cards and ink.
-                draw="draw" in self.capabilities and not self.local,
-                draw_visible="draw.visible" in self.capabilities and not self.local,
-            ),
+            config=self.brain_config(),
         )
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
             b.hints.append(BACKGROUND_HINT)
@@ -1062,10 +1415,11 @@ class Session:
             b.hints.append(hint)
             b.private_hints.append(hint)  # like the memory: in the prompt, never in the run log
         if guide and self.guide_history:
-            b.hints.append(
-                "Earlier in this conversation (oldest first):\n"
-                + "\n".join(f"- User asked: {q!r}; you answered: {a}" for q, a in self.guide_history[-GUIDE_HISTORY:])
+            guide_hint = "Earlier in this conversation (oldest first):\n" + "\n".join(
+                f"- User asked: {q!r}; you answered: {a}" for q, a in self.guide_history[-GUIDE_HISTORY:]
             )
+            b.hints.append(guide_hint)
+            b.private_hints.append(guide_hint)
         return b
 
     @property
@@ -1085,7 +1439,9 @@ class Session:
             self._history.clear()
             return
         _ = self.history  # expire first
-        self._history.append((self.clock.now(), self.mode, t.title[:300], outcome[:400], t.id in self.user_tasks))
+        self._history.append(
+            (self.clock.now(), self.mode, self.revisions.history(t), outcome[:400], t.id in self.user_tasks)
+        )
         del self._history[:-TASK_HISTORY]
 
     def turn_busy(self):
@@ -1105,60 +1461,117 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0], self.platform)
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
+    def _activate_request(self, title, key, user, *, instant_kind=None):
+        """Consume a confirmed proposal exactly once, retaining its public placeholder."""
+        if key is None:
+            t = self.tasks.add(title, activate=True)
+        else:
+            self.watch_actions.pending.pop(key, None)
+            t = self.tasks.activate(key)
+        if user:
+            self.user_tasks.add(t.id)
+        if self.telemetry:
+            fields = {"instant": instant_kind} if instant_kind is not None else {}
+            self.telemetry.event("task_start", task_id=t.id, mode=self.mode, **fields)
+        self.stopped.discard(t.id)
+        self.asked.discard(t.id)
+        self.current = t.id
+        return t
+
+    def _bind_planner(self, b, t, *, reference, learn, provider=None, watching=False):
+        """Set the same user controls for a direct plan and a local miss."""
+        self._user_codex = t.id in self.user_tasks and uses_codex(provider or self.cfg.provider)
+        if self._user_codex and not watching and (onset := self.speech_frame(reference)) is not None:
+            b.seed_reference(onset)
+        if learn and not self.revisions.edited(t.id):
+            b.recording = Recording(t.title, self.target_app)
+
+    def _take_over(self, previous, t, routine, *, reference, learn):
+        """Only a definite local miss or a resumable routine can reach the planner."""
+        if self.guard_tripped() or self.stopping or previous.killswitch.stopped:
+            raise ValueError("capture stopped")
+        self.require_key(self.cfg.provider)
+        if scripted(self.cfg.provider) and not self.scripted_ok(self.mode):
+            raise DryRunOnly()
+        b = self.brain(planning=True)
+        if routine is not None:
+            # A saved routine can have completed earlier steps. Keep its sends
+            # in the duplicate-send guard and never record a partial replay.
+            hint = routines.handoff(previous, routine)
+            b.carry_sends(previous)
+            b.hints.append(hint)
+            b.private_hints.append(hint)
+        self._bind_planner(b, t, reference=reference, learn=learn and routine is None)
+        self.planning = b
+        return b
+
+    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False, *, reference=None):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
         remember them. Live delegation, MCP clients and model-added tasks are not."""
         self.idle()
         if not text.strip():
             raise ValueError("empty task")
-        self.validate_mode(mode or self.mode)
-        routine = None
-        if user and key is None and provider is None:
-            routine = routines.match(self.routines, text)
-            if routine and (
-                not self.private_capture or routine.target != self.target_app or (mode or self.mode) == "guide"
-            ):
-                raise ValueError("share the routine's target app in an acting mode or dry-run")
-        # Instant commands ("scroll down", "next tab", ...) run without a model.
-        # A task re-activated from the list or sent to a named provider is
-        # always planned by the model.
-        if routine is None and key is None and provider is None:
-            # Browser shortcuts need the app input goes to: the target, else
-            # the app the client reports in front (None when it does not say).
-            front = self.state.get("frontmost_app")
-            app = self.target_app or (front if isinstance(front, str) else None)
-            intent = instant.match(
-                text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
-            )
-            if intent is not None:
-                if intent.kind == "type":
-                    # "type hunter2": the task title holds the value; it is stored as its length.
-                    remember_typed(intent.text)
-                return self.start_instant(text, intent, mode, decider, user=user)
-        self.require_key(provider or self.cfg.provider)
-        # A scripted planner (fake:demo and friends) replays fixed clicks and
-        # keys without looking at the screen: never let them reach a real app.
-        if scripted(provider or self.cfg.provider) and not self.scripted_ok(mode or self.mode):
+        confirmed = self.watch_actions.requested(self, key, user) if key is not None else None
+        if confirmed is not None:
+            text = confirmed
+            self.request_pointer = None
+        new_request = key is None or confirmed is not None
+        self._skill_candidate = None
+        mode = mode or self.mode
+        self.validate_mode(mode)
+        watching = watch_condition(text) is not None
+        proposed = None
+        if watching and "=>" in text:
+            # Only the observation goes into the task title and observer prompt.
+            if user and self.owner and key is None and self.live is None:
+                proposed = watch_followup(text)
+            text = text.partition("=>")[0].strip()
+
+        route = routing.LocalRoute()
+        if not watching and new_request:
+            route = routing.match(self, text, mode, user=user, provider=provider, decider=decider)
+            if route.intent is not None:
+                return self.start_instant(text, route.intent, mode, decider, user=user, key=key)
+        if route.needs_planner:
+            self.require_key(provider or self.cfg.provider)
+        # A scripted planner replays fixed clicks without looking at the screen.
+        if (
+            route.tab is None
+            and route.menu is None
+            and scripted(provider or self.cfg.provider)
+            and not self.scripted_ok(mode)
+        ):
             raise DryRunOnly()
         previous = self.mode
-        self.mode = mode or self.mode
+        self.mode = mode
         try:
-            b = self.brain(provider, decider, planning=True, model=NoModel() if routine else None)
+            if route.tab is not None or route.menu is not None:
+                b = self.brain(decider="local", model=NoModel())
+            else:
+                b = self.brain(provider, decider, planning=True, model=None if route.needs_planner else NoModel())
         except Exception:
             self.mode = previous
             raise
-        t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
-        if self.telemetry:
-            self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
-        if user:
-            self.user_tasks.add(t.id)
-        self.stopped.discard(t.id)
-        self.asked.discard(t.id)
-        self.current = t.id
-        if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
-            b.recording = Recording(t.title, self.target_app)
-        self.job = asyncio.create_task(self.plan(b, t, routine))
+
+        title = routines.title(text, route.routine) if route.routine else text
+        t = self._activate_request(title, key, user)
+        if isinstance(route.routine, Skill):
+            self._skill_tasks.add(t.id)
+        self._fallback_reference = None
+        self._user_codex = False
+        learn = key is None and user and not watching and self.private_capture and not b.cfg.guide
+        if route.needs_planner:
+            self._bind_planner(b, t, reference=reference, learn=learn, provider=provider, watching=watching)
+            reference = None  # the planner owns the onset frame until its first turn
+        # Bind before publish_tasks() or waiting for a frame. An immediate
+        # correction must be applied to this job and invalidate its old plan.
+        self._preparing = route.checking or (self._user_codex and not watching)
+        if self._preparing:
+            self.planning = b
+        self.job = asyncio.create_task(
+            self.plan(b, t, route, proposed=proposed, confirmed=confirmed, reference=reference, learn=learn)
+        )
         return self.describe(t)
 
     def note_frames_held(self, reason):
@@ -1173,6 +1586,7 @@ class Session:
             raise ValueError("invalid frames_held")
         if self.frames_held is None:
             self._frame_generation += 1
+            self._audio_reference = self._fallback_reference = None
         self.frames_held = (reason, self.frames_held[1] if self.frames_held else self.clock.now())
         self._frame_hold = self.frames_held
         self.ring.notify()
@@ -1239,36 +1653,64 @@ class Session:
             await self.label("Listening")
             await self.publish_tasks()
 
-    async def plan(self, b, t, routine=None):
-        candidate = None
+    async def plan(self, b, t, route=None, *, proposed=None, confirmed=None, reference=None, learn=False):
+        candidate = local_candidate = None
+        route = route or routing.LocalRoute()
+        # Only execution sees the real follow-up. Never put it into the task
+        # store, saved skills, or telemetry under the placeholder title.
+        request = replace(t, title=confirmed) if confirmed is not None else t
+        watching = watch_condition(request.title) is not None
+        tab = None
         try:
-            await self.publish_tasks()
-            await self.label("Thinking")
-            async with asyncio.timeout(self.cfg.max_seconds):
-                await self.fresh(allow_held=True)
-                self.planning = b
-                try:
-                    if routine is None:
-                        result = await b.run(t.title)
-                    else:
+            try:
+                await self.publish_tasks()
+                await self.label("Watching" if watching else "Thinking")
+                async with asyncio.timeout(self.cfg.max_seconds):
+                    await self.fresh(allow_held=True)
+                    self.planning = b
+                    b.revised_task = confirmed is not None
+                    local = await route.resolve(self, b, request)
+                    routine, tab = local.routine, local.tab
+                    result = None
+                    if tab is not None:
+                        result = await local_tabs.execute(b, request, tab)
+                    elif local.menu is not None:
+                        result = await shortcuts.execute(b, request, local.menu)
+                    self._preparing = False
+                    if result is not None:
+                        b._log(
+                            "run_done",
+                            status=result.status,
+                            summary="menu" if local.menu else "tab",
+                            turns=0,
+                            commands=result.commands,
+                        )
+                        if result.status == "done" and tab is not None:
+                            await self.emit("say", text=result.summary)
+                    elif routine is not None:
                         result = await routines.replay(b, routine)
-                        if result is None:
-                            if self.guard_tripped() or self.stopping:
-                                raise ValueError("capture stopped")
-                            hint = routines.handoff(b, routine)
-                            replayed, b = b, self.brain(planning=True)
-                            self.planning = b
-                            # What the routine sent still counts: the planner
-                            # asks before sending again (public #95).
-                            b.carry_sends(replayed)
-                            b.hints.append(hint)
-                            b.private_hints.append(hint)
-                            result = await b.run(routine.request)
-                finally:
-                    self.planning = None
+                        if learn:
+                            local_candidate = routines.local_candidate(routine, result)
+                    if result is None:
+                        if not route.needs_planner:
+                            b = self._take_over(b, t, routine, reference=reference, learn=learn)
+                            reference = None
+                            tab = None
+                        if self._planner is not None and b.provider is self._planner:
+                            self.job.add_done_callback(self._refill_planner)
+                        goal = self.revisions.goal(request, base_request=routine.request if routine else None)
+                        b.revised_task = confirmed is not None or self.revisions.edited(t.id)
+                        result = await b.run(goal)
+                        if watching and result.status == "done":
+                            prompt = self.watch_actions.offer(self, t, proposed)
+                            await self.emit("say", text=f"{result.summary} {prompt}" if prompt else result.summary)
+            finally:
+                self.release_fallback()
+                self.planning = None
+                self._preparing = self._user_codex = False
             if b.cfg.guide:
-                shown = "; ".join(b.confirmed)
-                self.guide_history.append((t.title[:300], shown[:600] or "(nothing)"))
+                shown = result.summary if watching and result.status == "done" else "; ".join(b.confirmed)
+                self.guide_history.append((self.revisions.history(t), shown[:600] or "(nothing)"))
                 del self.guide_history[:-GUIDE_HISTORY]
             else:
                 said = " ".join(b.said[-2:])
@@ -1279,17 +1721,18 @@ class Session:
                         if outcome != result.status
                         else f"not finished ({result.status})"
                     )
-                self.remember(t, outcome)
+                if tab is None:
+                    self.remember(t, outcome)
             # "asked": the model put a question to the user (spoken as a say
             # line); the user answers with a new request. Not a failure.
             if result.status in ("done", "asked"):
                 self.tasks.note(result.summary or result.status, t.id)
                 if result.status == "asked":
                     self.asked.add(t.id)
-                if getattr(b, "recording", None) is not None:
+                if learn and getattr(b, "recording", None) is not None:
                     candidate = b.recording.candidate(result.status)
             else:
-                message = failure_message(result)
+                message = self.revisions.public_text(t.id, result.error if tab else failure_message(result))
                 if result.status == "timeout" or timed_out(result.error or ""):
                     message = with_hint(message, slow_local_hint(self.cfg, self.platform))
                 self.tasks.note(failure_note(result, message), t.id)
@@ -1315,12 +1758,15 @@ class Session:
             await self.task_crashed(t, exc)
         self.tasks.done(t.id)
         self.current = None
-        await self.publish_tasks(t.id, candidate)
+        if self.revisions.edited(t.id):
+            candidate = local_candidate = None
+        routines.offer(self, candidate or local_candidate)
+        await self.publish_tasks(t.id, candidate if "routines" in self.capabilities else None)
         await self.label("Listening")
 
     async def task_crashed(self, t, exc: Exception) -> None:
         """An unexpected exception ended the task: name it instead of a bare "Task failed"."""
-        message = f"Task failed: {error_text(exc)}"[:300]
+        message = self.revisions.public_text(t.id, f"Task failed: {error_text(exc)}")[:300]
         if timed_out(type(exc).__name__):  # httpx ReadTimeout, ConnectTimeout... (public #1225)
             message = with_hint(message, slow_local_hint(self.cfg, getattr(self, "platform", None)))
         self.stopped.add(t.id)
@@ -1330,6 +1776,8 @@ class Session:
 
     # ------------------------------------------------------- instant commands
     INSTANT_ERRORS = {
+        "browser_unverified": "浏览器操作未能核实，未重试。请检查目标窗口和辅助功能权限。",
+        "browser_unavailable": "无法定位指定的浏览器或标签页，未执行。",
         "open_scheme_refused": "only HTTP, HTTPS and mailto drafts are supported",
         "open_invalid_url": "check the link or mail address",
         "open_not_found": "no app or folder by that name",
@@ -1344,17 +1792,18 @@ class Session:
         "unchecked": "scroll sent, but no new screen frame came to check that anything moved.",
     }
 
-    def start_instant(self, text, intent, mode=None, decider=None, user=False):
+    def start_instant(self, text, intent, mode=None, decider=None, user=False, *, key=None):
         """Run an instant command as a task of its own (src/freefall/instant.py)."""
         self.mode = mode or self.mode
-        t = self.tasks.add(text, activate=True)
-        if user:
-            self.user_tasks.add(t.id)
-        if self.telemetry:
-            self.telemetry.event("task_start", task_id=t.id, mode=self.mode, instant=intent.kind)
-        self.stopped.discard(t.id)
-        self.asked.discard(t.id)
-        self.current = t.id
+        self._skill_candidate = None
+        if isinstance(intent, browser.BrowserPlan):
+            title = intent.title or text
+            decider = "local"
+        else:
+            if intent.kind == "type":
+                remember_typed(intent.text)
+            title = instant.title(text, intent)
+        t = self._activate_request(title, key, user, instant_kind=intent.kind)
         self.job = asyncio.create_task(self.run_instant(t, intent, decider))
         return self.describe(t)
 
@@ -1364,6 +1813,22 @@ class Session:
         frame centre and a typed "click" asks the user to point and say it."""
         p = self.request_pointer
         return instant.pointer_in_frame(p["x"], p["y"], frame, self.displays) if p else None
+
+    @staticmethod
+    def _instant_failed(step):
+        return step.extra.get("error") or step.extra.get("skipped") or step.extra.get("verdict") == "deny"
+
+    def _arrow_progress(self, title, timings, total):
+        count = 0
+        for step in timings:
+            if self._instant_failed(step) or step.extra.get("verdict") not in ("allow", "confirm"):
+                break
+            count += 1
+        return (
+            f"方向键已确认 {count}/{total} 次，后续未确认，未自动重试。"
+            if any("\u4e00" <= ch <= "\u9fff" for ch in title)
+            else f"Confirmed the first {count} of {total} arrow keys. Remaining input unconfirmed. No retry."
+        )
 
     async def run_instant(self, t, intent, decider=None):
         """The matched lines go through the same safety gate, mode checks and
@@ -1380,19 +1845,58 @@ class Session:
                 frame = self.ring.newest() or await self.ring.wait_first()
                 if frame is None:
                     raise instant.InstantError("No screen frame yet: Freefall needs Screen Recording to act.")
-                lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
+                navigation = None
+                if isinstance(intent, browser.BrowserPlan):
+                    navigation = browser.BrowserRun(self, intent, frame)
+                    lines = intent.lines
+                else:
+                    lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 await self.publish_tasks()
-                await b.raw(lines)
-                failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
+                await b.raw(lines, navigation=navigation)
+                failed = [m for m in b.timings if self._instant_failed(m)]
                 ran = not failed and len(b.timings) >= len(lines)
+                if navigation:
+                    ran = ran and navigation.completed == len(lines) and navigation.current()
                 # A scroll the client accepted can still move nothing (the
                 # point is over a part that does not scroll, or the app
                 # ignores the event): it is done only when the screen shows it.
                 moved = True
                 if ran and intent.kind in ("scroll", "repeat") and not b.cfg.dry_run:
                     moved = await b.screen_moved()
-            self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
-            if ran and moved is not True:
+                # A Background click (including double/right click) may only
+                # have been posted to the process. Wait for a response on the
+                # same capture generation. An uncertain click is never replayed.
+                unverified_click = (
+                    ran and intent.kind == "click" and b.cfg.background and not await response_seen(b, frame)
+                )
+            self.tasks.note("instant: browser" if navigation else "instant: " + "; ".join(b.confirmed), t.id)
+            if navigation and not ran:
+                self.stopped.add(t.id)
+                status = "unverified"
+                error = failed[0].extra.get("error") if failed else None
+                if navigation.completed and len(lines) == 2:
+                    why = "已切换标签页，未确认刷新，未自动重试。"
+                elif error == "browser_unavailable":
+                    why = self.INSTANT_ERRORS[error]
+                elif error in ("open_not_found", "off_target_app"):
+                    why = "指定浏览器未安装或与共享应用不一致，未打开。"
+                elif failed and not error and failed[0].extra.get("verdict") == "deny":
+                    why = "安全检查未通过，未执行。"
+                else:
+                    why = self.INSTANT_ERRORS["browser_unverified"]
+                self.tasks.note(why, t.id)
+                await self.emit("error", code=status, message=why)
+            elif unverified_click:
+                self.stopped.add(t.id)
+                status = "unverified"
+                why = (
+                    "点击已发出，未能确认界面响应，未自动重试。"
+                    if any("\u4e00" <= ch <= "\u9fff" for ch in t.title)
+                    else "Click sent. No visible response confirmed. The click was not repeated."
+                )
+                self.tasks.note(why, t.id)
+                await self.emit("error", code=status, message=why)
+            elif ran and moved is not True:
                 self.stopped.add(t.id)
                 status = "no_change" if moved is False else "unchecked"
                 why = self.SCROLL_NOT_SEEN[status]
@@ -1400,19 +1904,17 @@ class Session:
                 await self.emit("error", code="instant", message=f"“{t.title[:80]}”: {why}"[:300])
             elif not ran:
                 self.stopped.add(t.id)
-                why = (
-                    failed[0].extra.get("error")
-                    if failed and failed[0].extra.get("error")
-                    else (
-                        "guide_mode"
-                        if failed and b.cfg.guide
-                        else "blocked by the safety gate"
-                        if failed
-                        else "stopped"
-                    )
-                )
+                info = failed[0].extra if failed else {}
+                why = info.get("error") or "stopped"
+                if info.get("verdict") == "deny" and not (info.get("error") or info.get("skipped")):
+                    why = "guide_mode" if b.cfg.guide else "blocked by the safety gate"
                 why = self.INSTANT_ERRORS.get(why.split(":")[0], why)
-                await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
+                if intent.kind == "arrows":
+                    message = self._arrow_progress(t.title, b.timings, len(lines))
+                    self.tasks.note(message, t.id)
+                    await self.emit("error", code="instant", message=message)
+                else:
+                    await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
             else:
                 status = "done"
         except AgentActing as exc:
@@ -1426,6 +1928,8 @@ class Session:
         except TimeoutError:
             status = "timeout"
             message = "Task exceeded its time limit"
+            if intent.kind == "arrows" and b and b.timings:
+                message += ". " + self._arrow_progress(t.title, b.timings, len(intent.keys) * intent.count)
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)
             await self.emit("error", code="timeout", message=message)
@@ -1541,6 +2045,7 @@ class Session:
             log(f"Live: {redact(spec)} did not connect; using {backend.name} (same company)")
         self.live = agent
         self.drop_audio()
+        self._early_stopped = False
         self.audio_overflow = False
         await self.emit("live.state", on=True, provider=backend.name, fps=backend.max_fps, audio_rate=24000)
         # Listening tells clients to drop pending commands and release held input.
@@ -1683,14 +2188,20 @@ class Session:
         try:
             cancelled = []
             tools = []
+            if self.audio and (self._user_codex or uses_codex(self.cfg.provider)):
+                # A task switch while the talk keys are down must not give
+                # the old recording's tail to the new task's stop detector.
+                self._early_stopped = True
             self.drop_audio()
+            self._fallback_reference = self._speech_tail = None
+            self.release_fallback()
             self.audio_overflow = False
             if self.live is not None:
                 # Live act/draw/delegate tools, not the one calling stop (the
                 # Live `task stop` tool runs this and must finish it).
                 tools = self.live.cancel_tools()
             self.fresh_after = self.clock.now()
-            for job in (self.transcription, self.job):
+            for job in (self.transcription, self.job, *self._stop_checks):
                 if job and not job.done() and job != asyncio.current_task():
                     job.cancel()
                     cancelled.append(job)
@@ -1704,6 +2215,9 @@ class Session:
                 # hold that send for tens of seconds: stop waits for it only briefly.
                 waits.append(asyncio.wait(tools, timeout=LIVE_TOOL_STOP_WAIT_S))
             await asyncio.gather(*waits)
+            if self._preparing:  # cancelled before plan() got its first turn
+                self.planning = None
+                self._preparing = self._user_codex = False
             if self.current:
                 self.stopped.add(self.current)
                 self.tasks.done(self.current)
@@ -1728,13 +2242,14 @@ class Session:
             if self.telemetry:
                 cleanup.callback(self.telemetry.close)
             cleanup.callback(self.tasks.close)
+            cleanup.callback(self.revisions.clear)
+            cleanup.callback(self.watch_actions.pending.clear)
             if self.capture:
                 cleanup.callback(self.capture.stop)
             cleanup.push_async_callback(self.live_stop, notify=False)
-            if self.warming and not self.warming.done():
-                self.warming.cancel()  # a half-started app-server is closed by shared_client
-                with suppress(asyncio.CancelledError):
-                    await self.warming
+            if self._planner is not None:
+                planner, self._planner = self._planner, None
+                await planner.aclose()
             await self.stop(False)
 
     async def call(self, op, **args):
@@ -1754,7 +2269,7 @@ class Session:
                 fps=self.cfg.fps,
                 max_edge=self.cfg.max_edge,
                 jpeg_quality=self.cfg.jpeg_quality,
-                gate=ChangeGate(self.cfg.change_threshold, self.cfg.heartbeat_s),
+                gate=ChangeGate(self.cfg.change_threshold, self.cfg.heartbeat_s, color=uses_codex(self.cfg.provider)),
             ).start()
         if self.local and op in ("act", "decide") and not await self.ring.wait_first():
             raise ValueError("no screen frame")
@@ -1794,6 +2309,8 @@ class Session:
                 return dict(stopped=True)
             case "run_task":
                 args.pop("user", None)
+                if "key" in args or "reference" in args:
+                    raise ValueError("task reactivation and speech references are session-only")
                 # The caller names where frames go only within what the user
                 # configured (public #957): anything else is refused, never
                 # swapped for another backend.

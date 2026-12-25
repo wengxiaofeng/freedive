@@ -25,6 +25,8 @@ public struct CapturedFrame: Sendable {
     /// When ScreenCaptureKit captured the pixels (session clock, at most `ts`);
     /// nil when unknown, e.g. the gray placeholder frame.
     public var captured: Double?
+    /// Local motion guard only. Never included in FrameMeta or the JPEG.
+    var changes: FrameChanges?
 
     public var mapping: Mapping { Mapping(shotW: width, shotH: height, display: display) }
     public var meta: FrameMeta {
@@ -36,6 +38,8 @@ public struct CapturedFrame: Sendable {
 
 public struct CaptureOptions: Sendable {
     public var maxFPS: Double = 4
+    /// An explicit --fps stays fixed even when a Codex task starts.
+    public var adaptiveFPS = true
     public var maxEdge: Int = 1280
     public var jpegQuality: Double = 0.7
     /// Send at least one frame this often even when nothing changed (s).
@@ -64,12 +68,63 @@ public struct CaptureOptions: Sendable {
     public init() {}
 }
 
+/// One gate per capture stream. Loss of pixels revokes queued input on the
+/// capture thread, even if the UI has yet to display (or report) a hold.
+/// Frame numbers increase across restarts, so an old command stays revoked.
+final class CaptureInputGate: @unchecked Sendable {
+    private enum State {
+        case awaitingFrame(after: Double?)
+        case ready(ClosedRange<UInt32>)
+        case stopped
+    }
+
+    private let lock = NSLock()
+    private var state = State.awaitingFrame(after: nil)
+
+    func interrupt(at time: Double) {
+        lock.withLock {
+            if case .stopped = state { return }
+            if case .awaitingFrame(let after?) = state, after >= time { return }
+            state = .awaitingFrame(after: time)
+        }
+    }
+
+    func stop() { lock.withLock { state = .stopped } }
+
+    /// Called only for a frame about to be sent to the brain. A picture
+    /// captured before the interruption can finish encoding after it.
+    func accept(_ frame: CapturedFrame) -> Bool {
+        lock.withLock {
+            switch state {
+            case .stopped: return false
+            case .ready(let valid):
+                guard frame.seq > valid.upperBound else { return false }
+                state = .ready(valid.lowerBound...frame.seq)
+            case .awaitingFrame(let after):
+                if let after {
+                    guard let captured = frame.captured, min(captured, frame.ts) > after else { return false }
+                }
+                state = .ready(frame.seq...frame.seq)
+            }
+            return true
+        }
+    }
+
+    func allows(_ seq: UInt32?) -> Bool {
+        lock.withLock {
+            guard case .ready(let valid) = state, let seq else { return false }
+            return valid.contains(seq)
+        }
+    }
+}
+
 /// Continuous ScreenCaptureKit capture of one display, change-gated by
 /// SCFrameStatus plus a cheap luma diff, downscaled, JPEG, session-clock
 /// timestamped, with strictly increasing sequence numbers.
 public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     public let options: CaptureOptions
     let clock: SessionClock
+    let inputGate: CaptureInputGate
     let onFrame: (CapturedFrame) -> Void
     public var onError: ((String) -> Void)?
     /// The stream stopped: the system stopped it (its display slept, was
@@ -82,15 +137,25 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     var stream: SCStream?
     let queue = DispatchQueue(label: "freefall.capture")
     var gate = FrameGate()
+    private(set) var sampleColor = false
     var seq: UInt32 = 0
     var lastSent: Double = -1
+    private var lastSentCapture: Double = -1
     let ci = CIContext(options: [.cacheIntermediates: false])
     var display: DisplayGeometry
     public private(set) var framesSeen = 0
     public private(set) var framesSent = 0
 
-    public init(options: CaptureOptions, clock: SessionClock, onFrame: @escaping (CapturedFrame) -> Void) {
+    public convenience init(options: CaptureOptions, clock: SessionClock, onFrame: @escaping (CapturedFrame) -> Void) {
+        self.init(options: options, clock: clock, inputGate: CaptureInputGate(), onFrame: onFrame)
+    }
+
+    init(options: CaptureOptions, clock: SessionClock, inputGate: CaptureInputGate,
+         onFrame: @escaping (CapturedFrame) -> Void) {
         self.options = options
+        self.inputGate = inputGate
+        samplingFPS = options.maxFPS
+        requestedFPS = options.maxFPS
         self.clock = clock
         self.onFrame = onFrame
         self.display = Displays.geometry(for: options.displayID)
@@ -184,7 +249,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         try await s.startCapture()
         stream = s
         lastRegionCheck = clock.now()
-        beginWatchdog(filter: filter)
+        beginWatchdog(filter: filter, stream: s)
         if stopped { stop() }  // stop() raced the asynchronous start
     }
 
@@ -203,8 +268,42 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     var targetPID: pid_t?
     var lastRegionCheck: Double = 0
 
+    // ScreenCaptureKit replaces the entire configuration, including the
+    // Private-mode crop. Serialize rate changes with crop and display moves
+    // on the capture queue so an older update cannot restore a stale crop.
+    private(set) var samplingFPS: Double
+    private var requestedFPS: Double
+    private var ratePending = false
+    var updateRate: ((SCStreamConfiguration, @escaping (Error?) -> Void) -> Void)?
+
+    func setCodexPlanning(_ active: Bool) {
+        queue.async { [self] in
+            sampleColor = active
+            guard options.adaptiveFPS else { return }
+            requestedFPS = active ? max(15, options.maxFPS) : options.maxFPS
+            applySamplingRate()
+        }
+    }
+
+    private func applySamplingRate() {
+        guard !stopped, !ratePending, !regionPending, movingTo == nil,
+              requestedFPS != samplingFPS, let updateRate else { return }
+        let target = requestedFPS
+        ratePending = true
+        updateRate(configuration(for: display, fps: target)) { [weak self] error in
+            guard let self else { return }
+            self.queue.async {
+                self.ratePending = false
+                guard !self.stopped else { return }
+                if error == nil { self.samplingFPS = target }
+                else { self.onLog?("capture: could not change frame rate") }
+                if self.requestedFPS != target { self.applySamplingRate() }
+            }
+        }
+    }
+
     /// `full`: the display the stream captures (default: the current one).
-    func configuration(for area: DisplayGeometry, full: DisplayGeometry? = nil) -> SCStreamConfiguration {
+    func configuration(for area: DisplayGeometry, full: DisplayGeometry? = nil, fps: Double? = nil) -> SCStreamConfiguration {
         let full = full ?? fullDisplay
         let cfg = SCStreamConfiguration()
         let (w, h) = Mapping.frameSize(widthPt: area.widthPt, heightPt: area.heightPt, scale: area.scale, maxEdge: options.maxEdge)
@@ -213,7 +312,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         if area != full {
             cfg.sourceRect = CGRect(x: area.x - full.x, y: area.y - full.y, width: area.widthPt, height: area.heightPt)
         }
-        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, options.maxFPS.rounded())))
+        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, (fps ?? samplingFPS).rounded())))
         cfg.pixelFormat = kCVPixelFormatType_32BGRA
         cfg.showsCursor = true
         cfg.queueDepth = 3
@@ -309,8 +408,10 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// move keeps dropping and is tried again a second later.
     /// Returns true while a move is in progress. Runs on the capture queue.
     func followDisplay(_ id: ProcessIdentity) -> Bool {
+        guard !ratePending else { return false }
         guard let dest = Self.movedDisplay(from: fullDisplay.id, displays: displays(), windows: appWindows(id.pid)) else {
             movingTo = nil  // back on (or partly on) the capture display, or hidden: no move
+            applySamplingRate()
             return false
         }
         if movingTo != dest { onLog?("capture display \(fullDisplay.id) -> \(dest): the shared app moved") }
@@ -337,6 +438,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                 self.gate.reset()
                 self.movingTo = nil
                 self.moveFailReported = nil
+                self.applySamplingRate()
                 self.onLog?("capture region \(Self.describe(move.area)) on display \(move.full.id)")
             }
         }
@@ -346,9 +448,9 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Follow the target app's windows (moved to another display, moved,
     /// resized, a dialog opened). Runs on the capture queue at most once a second.
     func refreshRegionIfDue() {
-        guard let id = bound, !regionPending, clock.now() - lastRegionCheck >= 1 else { return }
+        guard let id = bound, !regionPending, !ratePending, clock.now() - lastRegionCheck >= 1 else { return }
         lastRegionCheck = clock.now()
-        if followDisplay(id) { return }
+        if followDisplay(id) || ratePending { return }
         guard let pid = targetPID, let s = stream else { return }
         if let onLog {
             // Diagnostics: every change in the process's windows (any layer,
@@ -378,6 +480,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                     self.gate.reset()
                 }
                 self.regionPending = false
+                self.applySamplingRate()
             }
         }
     }
@@ -455,6 +558,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     public func stop() {
+        inputGate.stop()
         if let o = drawObserver { NotificationCenter.default.removeObserver(o); drawObserver = nil }
         stopLock.lock()
         _stopped = true
@@ -481,6 +585,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     var holdReported: SecureFieldMask.Hold?
     var holdReportAfter = 2.0
     public var onHold: ((SecureFieldMask.Hold?, Double) -> Void)?
+    /// Invalidate pending local observations even on a short privacy hold.
+    var onSuppressed: (() -> Void)?
     /// The mask's own log lines go to this capturer's log.
     func wireMaskLog() {
         SecureFieldMask.shared.onLog = { [weak self] in self?.onLog?($0) }
@@ -526,6 +632,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             return fields
         case .hold(let why):
             let now = clock.now()
+            inputGate.interrupt(at: now)
+            if lastHold == nil { onSuppressed?() }
             let since = holdSince ?? now
             holdSince = since
             if now - since >= holdReportAfter, holdReported != why {
@@ -547,6 +655,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// then the watchdog must not take the dead stream's silence for a quiet
     /// screen and send pictures of its old display.
     func streamStopped(_ error: Error) {
+        inputGate.stop()
         stopWatchdog()
         onError?("capture stopped: \(error.localizedDescription)")
         onStop?(error)
@@ -555,7 +664,10 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     public func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen else { return }
         lastCallback = clock.now()
-        guard sb.isValid, let pb = sb.imageBuffer else { return }
+        guard sb.isValid, let pb = sb.imageBuffer else {
+            lastNonIdleCallback = lastCallback
+            return
+        }
         let info = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
         let displayTime = (info?[.displayTime] as? NSNumber)?.uint64Value
         // When these pixels were on screen (an idle frame: nothing changed
@@ -563,6 +675,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         // posted even when the frame beats that input's acknowledgement.
         let captured = displayTime.flatMap { clock.at(hostTicks: $0) }
         let status = (info?[.status] as? Int).flatMap { SCFrameStatus(rawValue: $0) }
+        if status != .idle { lastNonIdleCallback = lastCallback }
         process(pb, status: status, displayTime: displayTime, captured: captured)
     }
 
@@ -570,6 +683,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// When the stream last called back (session clock).
     var lastCallback: Double = -1
+    private var lastNonIdleCallback: Double = -1
     var snapshotPending = false
     var watchdog: DispatchSourceTimer?
     /// The stream's current content filter, for `snapshot`.
@@ -592,23 +706,53 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         guard !stopped, !snapshotPending, !regionPending else { return }
         let asked = clock.now()
         guard asked - lastCallback >= options.heartbeat, asked - lastSent >= options.heartbeat else { return }
+        requestSnapshot(at: asked, afterOpen: false)
+    }
+
+    /// A background launch can leave the entire display unchanged. Do not
+    /// wait for a heartbeat or reuse the pre-launch pixels. The next complete
+    /// stream frame or a fresh, identically filtered snapshot can satisfy it.
+    private var postOpenFrameAfter: Double?
+
+    func requestPostOpenFrame(after time: Double) {
+        queue.async { [weak self] in
+            // Encoding a pre-launch picture can finish after the open.
+            guard let self, !self.stopped, !self.regionPending, self.lastSentCapture <= time else { return }
+            let asked = self.clock.now()
+            self.postOpenFrameAfter = asked
+            if !self.snapshotPending { self.requestSnapshot(at: asked, afterOpen: true) }
+        }
+    }
+
+    private func requestSnapshot(at asked: Double, afterOpen: Bool) {
         snapshotPending = true
         let generation = filterGeneration
         snapshot(configuration(for: display)) { [weak self] pb in
             guard let self else { return }
             self.queue.async {
                 self.snapshotPending = false
-                // A stream callback since speaks for the screen itself; a
-                // filter change since (display move) makes the picture stale.
-                guard let pb, !self.stopped, self.lastCallback < asked, self.filterGeneration == generation else { return }
+                guard !self.stopped, self.filterGeneration == generation, !self.regionPending else { return }
+                // Coalesce a launch that arrived during an older snapshot.
+                // A stream frame that already satisfied it cleared this request.
+                if let newer = self.postOpenFrameAfter, newer > asked {
+                    self.requestSnapshot(at: newer, afterOpen: true)
+                    return
+                }
+                // An idle callback supplies no new pixels and should not force
+                // the launch to wait a full heartbeat. Suspended, invalid and
+                // complete stream callbacks still invalidate the snapshot.
+                let barrier = afterOpen ? self.lastNonIdleCallback : self.lastCallback
+                guard let pb, barrier < asked, !afterOpen || self.postOpenFrameAfter == asked else { return }
                 // The pixels were taken after `asked`: that is the earliest they can date from.
                 self.process(pb, status: nil, displayTime: nil, captured: asked)
             }
         }
     }
 
-    private func beginWatchdog(filter: SCContentFilter) {
+    private func beginWatchdog(filter: SCContentFilter, stream: SCStream) {
         queue.async { [self] in
+            updateRate = { [weak stream] cfg, done in stream?.updateConfiguration(cfg, completionHandler: done) }
+            applySamplingRate()  // a task may have started before ScreenCaptureKit was ready
             snapshotFilter = filter
             lastCallback = clock.now()
             if !stopped { startWatchdog() }
@@ -657,14 +801,20 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
         CVPixelBufferLockBaseAddress(pb, .readOnly)
         let grid = CVPixelBufferGetBaseAddress(pb).map {
-            FrameGate.grid(bytes: $0, width: w, height: h, bytesPerRow: CVPixelBufferGetBytesPerRow(pb))
+            FrameGate.grid(bytes: $0, width: w, height: h, bytesPerRow: CVPixelBufferGetBytesPerRow(pb),
+                           color: sampleColor)
         }
         CVPixelBufferUnlockBaseAddress(pb, .readOnly)
         guard let grid else { return }
         let changed = gate.feed(grid, width: w, height: h)
-        if changed != nil || clock.now() - lastSent >= options.heartbeat {
+        let postOpen = postOpenFrameAfter.map { (captured ?? -1) >= $0 } ?? false
+        if changed != nil || postOpen || clock.now() - lastSent >= options.heartbeat {
             // An empty rect marks a heartbeat: same picture, nothing to re-check.
+            let previous = seq
             emit(pb, width: w, height: h, changed: changed ?? [], area: area, captured: captured)
+            // A suppressed frame must never become the baseline for a later
+            // click. Refresh from scratch after privacy holds or encoding errors.
+            if seq == previous, changed != nil { gate.reset() }
         }
     }
 
@@ -762,12 +912,15 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func send(_ jpeg: Data, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry, windows: Int?, captured: Double? = nil) {
+        if let after = postOpenFrameAfter, let captured, captured >= after { postOpenFrameAfter = nil }
         seq &+= 1
         let ts = clock.now()
         lastSent = ts
+        lastSentCapture = min(ts, captured ?? -1)
         framesSent += 1
         onFrame(CapturedFrame(jpeg: jpeg, seq: seq, ts: ts, width: width, height: height, display: area, changedRect: changed,
-                              cropped: area != fullDisplay, windows: windows, captured: captured))
+                              cropped: area != fullDisplay, windows: windows, captured: captured,
+                              changes: changed?.isEmpty == false ? gate.changes : nil))
     }
 
     static func jpeg(_ pb: CVPixelBuffer, quality: Double, context: CIContext) -> Data? {

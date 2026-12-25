@@ -29,6 +29,47 @@ import FreefallCore
         return (m, b)
     }
 
+    @Test func skillRequiresAnExplicitClickAndNeverExtendsItsDeadlineOnHover() {
+        let (m, b) = model()
+        let preview = "技能预览：" + String(repeating: "步骤 → ", count: 75) + "最后一步"
+        m.requestConfirm(id: "skill", summary: preview, countdown: 60)
+        #expect(m.confirm?.isSkillPreview == true && m.confirm?.summary == preview)
+        b.t += 1
+        m.hoverConfirm(true)
+        #expect(m.confirm?.hoverStart == nil)
+        for source in [BuddyModel.ConfirmSource.program, .key, .accessibility] {
+            m.answerConfirm(true, source: source)
+        }
+        b.injected = "injected"
+        m.answerConfirm(true, source: .click)
+        #expect(b.answers.isEmpty && m.confirm != nil)
+        b.injected = nil
+        m.answerConfirm(true, source: .click)
+        #expect(b.answers.count == 1 && b.answers[0] == ("skill", true))
+        #expect(!b.log.contains { $0.contains("最后一步") })
+    }
+
+    @Test func aLateClickStopOrHeadlessAutoConfirmCannotApproveASkill() {
+        let (m, b) = model()
+        let session = ClientSession(config: SessionConfig(), overlay: OverlayController(model: m))
+        let request = ConfirmRequest(confirmID: "skill", cmdID: nil, summary: "技能预览：测试", countdown: 60)
+        session.confirm(request)
+        #expect(m.confirm?.total == 60)
+        b.t += 60
+        m.answerConfirm(true, source: .click)
+        #expect(b.answers.count == 1 && b.answers[0] == ("skill", false))
+        session.confirm(request)
+        session.userStop()
+        #expect(m.confirm == nil && b.answers.count == 2 && !b.answers[1].1)
+        var cfg = SessionConfig()
+        cfg.autoConfirm = true
+        let cli = ClientSession(config: cfg)
+        var entries: [String] = []
+        cli.events.log = { entries.append($0) }
+        cli.confirm(request)
+        #expect(entries == ["confirmation denied by --confirm policy"])
+    }
+
     @Test func nowIgnoresTheFirstHalfSecond() {
         let (m, b) = model()
         b.t = 100.4

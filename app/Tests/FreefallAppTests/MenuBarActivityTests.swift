@@ -16,7 +16,7 @@ func openMicShowsListeningEvenBeforeBrainUpdatesLabel(label: BuddyState) {
     #expect(activity.isActive)
 }
 
-@Test(arguments: [BuddyState.thinking, .working, .waiting])
+@Test(arguments: [BuddyState.thinking, .watching, .working, .waiting])
 func tasksKeepTheirStatusWithTheMicClosed(label: BuddyState) {
     let activity = MenuBarActivity(label: label, microphoneOpen: false)
     #expect(activity.displayLabel == label)

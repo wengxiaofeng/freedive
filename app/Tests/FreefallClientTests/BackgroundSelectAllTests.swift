@@ -64,6 +64,26 @@ import Testing
         #expect(ex.postedCount == 0)
     }
 
+    @Test func confirmedTabSwitchRetargetsKeysAndDiscardsAnotherAppsSelection() throws {
+        let ex = executor(), field = Field()
+        let poster = try #require(ex.poster as? RecordingPoster)
+        let tab = ProcessIdentity(pid: 1_000_002, startSec: 22, startUsec: 0)
+        ex.targetAlive = { $0 == tab }
+        ex.preferAX = false
+        ex.lastFocused = AXNode.application(pid: 42)
+        #expect(ex.selectAll(field: field.field(), pid: 42, planned: []) { _ in true }.ok)
+        #expect(!ex.followTab(tab) { false })
+        #expect(ex.lastPID == 42 && ex.selectedAll != nil)
+        #expect(ex.followTab(tab) { true })
+        #expect(ex.lastFocused == nil && ex.selectedAll == nil)
+        #expect(ex.execute(.type(text: "test"), mapping: nil).ok)
+        #expect(!poster.log.isEmpty && poster.log.allSatisfy { $0.1 == .process(tab.pid) })
+        #expect(field.writes.isEmpty)
+        ex.targetAlive = { _ in false }
+        ex.frontmostPID = { 42 }
+        #expect(ex.targetPID(at: nil) == nil)
+    }
+
     @Test func elementReplacementChecksTheTargetAndUsesValueWithoutAppending() throws {
         let ex = executor(), input = Field()
         var field = input.field()

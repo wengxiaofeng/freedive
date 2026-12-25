@@ -370,6 +370,30 @@ pub struct ElementRef {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserBinding {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+}
+
+// Missing bindings are ordinary presses. A malformed or null binding
+// must never deserialize to an ordinary press.
+fn valid_shortcut_title(title: &str) -> bool {
+    (1..=100).contains(&title.chars().count())
+        && title.trim() == title
+        && !title.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+}
+
+fn shortcut_title<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let title = String::deserialize(deserializer)?;
+    if !valid_shortcut_title(&title) {
+        return Err(serde::de::Error::custom("invalid shortcut title"));
+    }
+    Ok(Some(title))
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct WireCommand {
     pub cmd_id: String,
     pub line: String,
@@ -387,6 +411,12 @@ pub struct WireCommand {
     /// types into a password field only with it (`secure_field` otherwise).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_query_id: Option<String>,
+    #[serde(default, deserialize_with = "shortcut_title", skip_serializing_if = "Option::is_none")]
+    pub shortcut_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser: Option<BrowserBinding>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -418,13 +448,24 @@ pub struct ErrorEvent {
     /// client may transcribe its own copy on device (the Mac app does).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speech_fallback: Option<bool>,
+    /// Identifies the recording to transcribe on device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct AxQuery {
     pub query_id: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_seq: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_cmd_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcuts: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -457,6 +498,29 @@ impl BrainEvent {
         Ok(match env.kind.as_str() {
             ev::SESSION_CREATED => BrainEvent::SessionCreated(data(&env)?),
             ev::LABEL_UPDATED => BrainEvent::Label(data(&env)?),
+            // These clients do not advertise ax.tab or ax.shortcuts. Even
+            // malformed requests must never become ordinary app-wide reads.
+            ev::AX_QUERY
+                if env.data.get("tab_label").is_some()
+                    || env.data.get("shortcuts").is_some()
+                    || env.data.get("frame_seq").is_some()
+                    || env.data.get("open_cmd_id").is_some() =>
+            {
+                BrainEvent::Other(env.kind.clone())
+            }
+            // These clients do not advertise ax.tab, ax.shortcut or browser.navigate.
+            // Drop the whole batch, including any explicitly null binding.
+            ev::COMMANDS
+                if env.data["cmds"].as_array().is_some_and(|cmds| {
+                    cmds.iter().any(|cmd| {
+                        cmd.get("tab_query_id").is_some()
+                            || cmd.get("browser").is_some()
+                            || cmd.get("shortcut_title").is_some()
+                    })
+                }) =>
+            {
+                BrainEvent::Other(env.kind.clone())
+            }
             ev::COMMANDS => {
                 let mut batch: Commands = data(&env)?;
                 // As on Swift, the batch supplies only missing frame references.

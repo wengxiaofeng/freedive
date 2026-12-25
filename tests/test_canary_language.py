@@ -57,3 +57,12 @@ def test_preloaded_model_does_not_keep_another_requests_language(runtime):
 def test_auto_detecting_models_keep_their_own_language_detection(runtime, spec):
     recognize(spec, "fr")
     assert "language" not in runtime.load_model.return_value.recognize.call_args.kwargs
+
+
+@pytest.mark.parametrize("spec", ["whisper:small", "whisper:turbo"])
+def test_whisper_chinese_hint_is_per_utterance(runtime, spec):
+    for language in ("zh-CN", "auto", "zh_TW", ""):
+        recognize(spec, language)
+    calls = runtime.load_model.return_value.recognize.call_args_list
+    assert [call.kwargs.get("language") for call in calls] == ["zh", None, "zh", None]
+    assert runtime.load_model.call_count == 1

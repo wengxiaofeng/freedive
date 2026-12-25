@@ -27,7 +27,7 @@ from brain_host import as_brain_host
 from test_voice_local import offline, whisper  # noqa: F401  (fixtures)
 
 FIX = Path(__file__).parent / "fixtures" / "voice"
-SCRIPT = 'click 100 50\ntype "hello"\nsay "I typed hello"\ndone "typed hello"\n'
+SCRIPT = ['click 100 50\ntype "hello"\nsay "I typed hello"\n', 'done "typed hello"\n']
 FIRST = "click 100 50"
 
 # What whisper.cpp v1.9.5 with ggml-base.bin wrote for each fixture, language set.
@@ -132,6 +132,7 @@ def test_not_stop_words(text):
 class Client:
     def __init__(self, ws):
         self.ws, self.events, self.lines = ws, [], []
+        self.typed_frame = b""
         self.hold = asyncio.Event()
         self.hold.set()
         self.reader = asyncio.create_task(self.read())
@@ -156,6 +157,13 @@ class Client:
             await self.send(
                 "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True, error="") for c in cmds]
             )
+            if any(c["line"] == 'type "hello"' for c in cmds):
+                # The planner must see the effect of typing before its done turn.
+                from freefall.server.session import HEADER
+
+                await asyncio.sleep(0.01)
+                await self.ws.send(HEADER.pack(1, 1.5, 2) + self.typed_frame)
+                await self.send("media.frame.meta", seq=2, captured=1.5)
         except ConnectionClosed:
             pass
 
@@ -196,23 +204,37 @@ def paused(ev):
 
 def wire(cfg, body, monkeypatch):
     """Run `body(client, created, planner)` against a Hub on loopback."""
-    from PIL import Image
+    from PIL import Image, ImageDraw
     from websockets.asyncio.client import connect
     from websockets.asyncio.server import serve
 
     from freefall.server import Hub
     from freefall.server.session import HEADER
 
-    planner = FakeProvider("scripted", SCRIPT)
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_a, **_k: planner)
     buf = io.BytesIO()
-    Image.new("RGB", (320, 200), "white").save(buf, "JPEG")
+    white = Image.new("RGB", (320, 200), "white")
+    white.save(buf, "JPEG")
+    rendered = io.BytesIO()
+    ImageDraw.Draw(white).text((100, 50), "hello", fill="black")
+    white.save(rendered, "JPEG")
+
+    class FixturePlanner(FakeProvider):
+        async def stream(self, messages, *, images, **kwargs):
+            assert len(self.calls) < len(SCRIPT)
+            expected = rendered if self.calls else buf
+            assert images[-1].jpeg == expected.getvalue()
+            async for part in super().stream(messages, images=images, **kwargs):
+                yield part
+
+    planner = FixturePlanner("scripted", SCRIPT)
+    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_a, **_k: planner)
 
     async def run():
         async with serve(Hub(cfg).websocket, "127.0.0.1", 0, origins=[None], max_size=8 << 20) as server:
             port = server.sockets[0].getsockname()[1]
             async with connect(f"ws://127.0.0.1:{port}/v1/session", max_size=8 << 20) as ws:
                 c = Client(ws)
+                c.typed_frame = rendered.getvalue()
                 await c.send(
                     "session.create",
                     mode="background",
@@ -245,11 +267,12 @@ def test_spoken_request_reaches_the_planner_and_the_fixture(lang, offline, whisp
 
     async def body(c, created, planner):
         await c.speak(f"{lang}_open_type")
-        await c.wait(finished, 10)
+        assert (await c.wait(finished, 10))["data"]["state"] == "done"
         await c.settle()
         assert created["voice_local"] is True
         assert c.of("task.updated")[0]["title"] == RECORDED[f"{lang}_open_type"]
         assert c.of("task.updated")[0]["origin"] == "user"
+        assert len(planner.calls) == 2
         assert planner.calls[0]["messages"][1].content.startswith(f"Task: {RECORDED[f'{lang}_open_type']}")
         assert c.lines == [FIRST, 'type "hello"', 'say "I typed hello"', 'done "typed hello"']
         assert [s["text"] for s in c.of("say")] == ["I typed hello"]
@@ -298,6 +321,7 @@ def test_stop_mid_task_stops_before_the_next_command(how, offline, whisper, monk
         c.hold.set()
         await c.settle()
         assert c.lines == [FIRST]
+        assert len(planner.calls) == 1
         assert c.of("task.updated")[-1]["state"] == "stopped"
         assert c.of("say") == [] and c.of("error") == []
 

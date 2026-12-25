@@ -120,9 +120,7 @@ public final class KeyboardLayout {
         // For non-Latin layouts (e.g. Cyrillic/Kazakh), merge ASCII-capable
         // fallback keys so Latin shortcuts like `cmd+c` / `cmd+l` still resolve.
         if let ascii = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() {
-            for (k, v) in Self.table(for: ascii, kbdType: kbdType) where next[k] == nil {
-                next[k] = v
-            }
+            Self.mergeASCII(Self.table(for: ascii, kbdType: kbdType), into: &next)
         }
 
         lock.lock()
@@ -130,6 +128,17 @@ public final class KeyboardLayout {
         cache = next
         warmed = true
         lock.unlock()
+    }
+
+    /// Some input methods expose ASCII punctuation on the numeric keypad
+    /// only. Shortcuts such as Command-period need the main keyboard key.
+    static func mergeASCII(_ ascii: [String: KeyStroke], into table: inout [String: KeyStroke]) {
+        for (key, stroke) in ascii {
+            if let existing = table[key] {
+                guard existing.code >= 65, existing.code != 93, existing.code != 94, stroke.code <= 50 else { continue }
+            }
+            table[key] = stroke
+        }
     }
 
     static func buildTable(probe: (UInt16, UInt32) -> String?) -> [String: KeyStroke] {

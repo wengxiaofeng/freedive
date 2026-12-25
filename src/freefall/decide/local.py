@@ -49,6 +49,11 @@ IMPERATIVE = re.compile(
     r"can you|could you|please|help me|let'?s|freefall)\b",
     re.I,
 )
+CORRECTION = re.compile(
+    r"^(?:(?:等一下|不对|请)[，,。\s]*)?(?:换成|改成|改为|改用|改查|換成|改為)"
+    r"|^(?:(?:actually|wait|no)[,\s]+)?(?:change (?:it|that) to|switch to|use instead|instead use)\b",
+    re.I,
+)
 
 
 # The same two lists in the languages the docs cover (es, fr, de, pt, ru with
@@ -313,7 +318,8 @@ class LocalDecider:
             a = Answer(q.name, q.kind, backend=self.name)
             if q.kind == "predicate":
                 if q.name == "addressed_to_agent":
-                    a.probability = 0.85 if imperative(text) else 0.3
+                    correction = state and state.get("followup") and CORRECTION.match(text.strip())
+                    a.probability = 0.85 if imperative(text) or correction else 0.3
                 elif q.name == "needs_replan":
                     a.probability = 0.1
                 else:

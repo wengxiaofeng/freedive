@@ -10,8 +10,10 @@ Ported from Theskr142's public #1313 onto #251's repeat guard.
 """
 
 import asyncio
+from io import BytesIO
 
 import pytest
+from PIL import Image
 
 from freefall.brain.loop import RunResult
 from freefall.decide.fake import FakeDecider
@@ -89,7 +91,11 @@ class ReadsTheScreen(FakeDecider):
     """step_done says done once a frame shows the typed text."""
 
     async def decide(self, questions, *, text="", images=(), state=None):
-        shown = any(f.jpeg.startswith(b"\xff\xd8moved") for f in images)
+        # Use the visible indicator in _screen_moves_after_each_action.
+        shown = False
+        for frame in images:
+            with Image.open(BytesIO(frame.jpeg)) as im:
+                shown |= im.getpixel((1230, 40))[0] < 80
         self.answers = {"risk": 0, "step_done": 0.95 if shown else 0.1}
         return await super().decide(questions, text=text, images=images, state=state)
 

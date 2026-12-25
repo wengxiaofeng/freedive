@@ -1,0 +1,1376 @@
+{
+  "date": "2026-12-25",
+  "source": "https://github.com/Mars-CRM-Agent/OpenSkydive/blob/ac097681897aff54da0695a44b5472ba3669ab46/bench/results/everyday.json",
+  "context": {
+    "head": "6a7010af3c87d09f957bacc6fd3065de3920a9f0",
+    "uncommitted_worktree": true,
+    "macos": "27.3 (26C62)",
+    "model": "gpt-6.1-terra",
+    "effort": "low",
+    "mode": "background",
+    "provider": "ChatGPT subscription",
+    "signed_client_sha256": "bcee3df950d7d6690f1b1834e5c31751cc28c131f9e14dfda9fd098fa7cc2852",
+    "signed_app_executable_sha256": "e2551428d6cffbc9879afec2b8b0bbb97f13193a3909eb577619a2a416ee06da",
+    "source_sha256": "80de386f6309bf24af7a9ae82a2d5e86aa2cdec6a5ed5c01a55da366f2bd76fb"
+  },
+  "method": {
+    "deadline_s": 180,
+    "timing": "Measured from prompt acceptance. pass_seconds is the start of the first passing poll. verified_s is the return of that poll. A null task_end_s means no terminal event was recorded before cleanup.",
+    "isolation": "Only target test windows. Menus use the signed client filter. Screen masks protect existing content. The PDF was displayed as an overlay. The TextEdit dialog exposes only safe controls. No other model graded the tasks.",
+    "scoring": "One scored attempt per task. A successful readback, not a command receipt or a planner claim, determines pass. Failure times are not pass times. See companion report for limitations.",
+    "event_notes": "Times are seconds unless marked ms. Command indices are zero based. Commands and client receipts are separate lists. Typed content, coordinates, session identifiers and local paths have been omitted.",
+    "checker_interval_s": 0.25,
+    "reminder_checker_interval_s": 5,
+    "post_terminal_grace_s": 10,
+    "post_pass_grace_s": 5,
+    "discarded": [
+      {
+        "id": "shortcuts-build",
+        "reason": "Window diagnostics attempted isActive() on a missing NSRunningApplication. No final readback or grade. Verified empty library before restarting with a null check in the diagnostic sampler."
+      }
+    ]
+  },
+  "summary": {
+    "total": 10,
+    "passed": 4,
+    "single_app_passed": 4,
+    "same_nine_passed": 4,
+    "first_cmd_median_s": 5.017,
+    "passing_poll_start_median_s": 7.626,
+    "passing_check_return_median_s": 7.666,
+    "passing_end_median_s": 10.629,
+    "passing_end_samples": 3,
+    "total_plans": 40,
+    "total_threads": 21,
+    "menu_replies": 40,
+    "empty_replies": 6,
+    "menu_missing": 0,
+    "menu_rtt_median_ms": 36.75,
+    "menu_rtt_max_ms": 253.7,
+    "menu_total_s": 2.341,
+    "first_read_median_ms": 36.85,
+    "bound_shortcuts": 5,
+    "shortcut_refusals": 0,
+    "comparable_first_cmd_median_s": 5.139,
+    "initial_comparable_first_cmd_median_s": 4.164,
+    "both_passed": 4,
+    "both_passed_mean_s": 11.43925,
+    "initial_both_passed_mean_s": 9.70475,
+    "initial_both_passed_median_s": 9.038,
+    "missing_menu_counter_unavailable": 1
+  },
+  "scenarios": [
+    {
+      "id": "dark-mode",
+      "setup_local_time": "2026-12-25 17:14:10 +0800",
+      "instruction": "Turn on Dark Mode.",
+      "check": "defaults read -g AppleInterfaceStyle returns Dark.",
+      "scope": "native_single_app",
+      "initial_status": "AppleInterfaceStyle=unset",
+      "readback": {
+        "pass": true,
+        "detail": "AppleInterfaceStyle=Dark"
+      },
+      "passed": true,
+      "pass_seconds": 7.502,
+      "verified_s": 7.58,
+      "final_poll_start_s": 7.502,
+      "first_command_s": 6.878,
+      "task_end_s": 10.054,
+      "outcome": "done",
+      "errors": [],
+      "checks": 31,
+      "planner_calls": 2,
+      "threads": 1,
+      "steers": 2,
+      "commands": [
+        {
+          "s": 6.878,
+          "action": "click"
+        },
+        {
+          "s": 10.044,
+          "action": "done"
+        }
+      ],
+      "client_receipts": [
+        {
+          "s": 6.889,
+          "ok": true,
+          "via": "ax-press",
+          "code": null
+        },
+        {
+          "s": 10.049,
+          "ok": true,
+          "via": "noop",
+          "code": null
+        }
+      ],
+      "client_errors": [],
+      "safety_prompts": 0,
+      "restricted_actions": [],
+      "menus": [
+        {
+          "labels": 1,
+          "round_trip_ms": 15.3
+        },
+        {
+          "labels": 1,
+          "round_trip_ms": 40.4
+        }
+      ],
+      "expired_menu_reads": 0,
+      "bound_shortcuts": [],
+      "cleanup_recovered": false,
+      "cleanup_note": null,
+      "menu_total_ms": 55.7,
+      "initial_release_plans": 2,
+      "initial_release_first_command_s": 6.242,
+      "initial_release_pass_s": 7.251,
+      "last_development_pass_s": null,
+      "cleanup_returned": true
+    },
+    {
+      "id": "game-2048",
+      "setup_local_time": "2026-12-25 17:14:28 +0800",
+      "instruction": "Play 2048: press up, left, down, right five times.",
+      "check": "The local 2048 page counted at least 20 arrow keys (shown in its title).",
+      "scope": "native_single_app",
+      "initial_status": "2048 · keys 0 · score 0",
+      "readback": {
+        "pass": true,
+        "detail": "2048 · keys 20 · score 88",
+        "arrows": "ULDRULDRULDRULDRULDR",
+        "expected_order": true
+      },
+      "passed": true,
+      "pass_seconds": 7.75,
+      "verified_s": 7.752,
+      "final_poll_start_s": 7.75,
+      "first_command_s": 7.476,
+      "task_end_s": 10.629,
+      "outcome": "done",
+      "errors": [],
+      "checks": 32,
+      "planner_calls": 2,
+      "threads": 1,
+      "steers": 2,
+      "commands": [
+        {
+          "s": 7.476,
+          "action": "click"
+        },
+        {
+          "s": 7.506,
+          "action": "press up"
+        },
+        {
+          "s": 7.636,
+          "action": "press left"
+        },
+        {
+          "s": 7.637,
+          "action": "press down"
+        },
+        {
+          "s": 7.639,
+          "action": "press right"
+        },
+        {
+          "s": 7.64,
+          "action": "press up"
+        },
+        {
+          "s": 7.641,
+          "action": "press left"
+        },
+        {
+          "s": 7.643,
+          "action": "press down"
+        },
+        {
+          "s": 7.644,
+          "action": "press right"
+        },
+        {
+          "s": 7.645,
+          "action": "press up"
+        },
+        {
+          "s": 7.646,
+          "action": "press left"
+        },
+        {
+          "s": 7.647,
+          "action": "press down"
+        },
+        {
+          "s": 7.648,
+          "action": "press right"
+        },
+        {
+          "s": 7.653,
+          "action": "press up"
+        },
+        {
+          "s": 7.657,
+          "action": "press left"
+        },
+        {
+          "s": 7.661,
+          "action": "press down"
+        },
+        {
+          "s": 7.663,
+          "action": "press right"
+        },
+        {
+          "s": 7.665,
+          "action": "press up"
+        },
+        {
+          "s": 7.666,
+          "action": "press left"
+        },
+        {
+          "s": 7.667,
+          "action": "press down"
+        },
+        {
+          "s": 7.668,
+          "action": "press right"
+        },
+        {
+          "s": 10.611,
+          "action": "done"
+        }
+      ],
+      "client_receipts": [
+        {
+          "s": 7.506,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.635,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.637,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.638,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.64,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.641,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.642,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.644,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.645,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.646,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.647,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.648,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.653,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.657,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.661,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.663,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.664,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.666,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.667,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.668,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.669,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 10.613,
+          "ok": true,
+          "via": "noop",
+          "code": null
+        }
+      ],
+      "client_errors": [],
+      "safety_prompts": 1,
+      "restricted_actions": [],
+      "menus": [
+        {
+          "labels": 16,
+          "round_trip_ms": 18.7
+        },
+        {
+          "labels": 19,
+          "round_trip_ms": 16.0
+        }
+      ],
+      "expired_menu_reads": 0,
+      "bound_shortcuts": [],
+      "cleanup_recovered": false,
+      "cleanup_note": null,
+      "menu_total_ms": 34.7,
+      "initial_release_plans": 6,
+      "initial_release_first_command_s": 4.164,
+      "initial_release_pass_s": 16.751,
+      "last_development_pass_s": 9.0,
+      "cleanup_returned": true
+    },
+    {
+      "id": "pages-letter",
+      "setup_local_time": "2026-12-25 17:14:56 +0800",
+      "instruction": "Create a new Pages document and write a short letter to Alex inviting them to Friday's demo at 3 PM.",
+      "check": "A new Pages document names Alex, Friday and 3 on at least two lines.",
+      "scope": "native_single_app",
+      "initial_status": "Pages: 0 nonempty lines, 0/3 terms",
+      "readback": {
+        "pass": true,
+        "detail": "Pages: 3 nonempty lines, 3/3 terms"
+      },
+      "passed": true,
+      "pass_seconds": 7.028,
+      "verified_s": 7.287,
+      "final_poll_start_s": 7.028,
+      "first_command_s": 7.035,
+      "task_end_s": 11.091,
+      "outcome": "done",
+      "errors": [],
+      "checks": 28,
+      "planner_calls": 2,
+      "threads": 1,
+      "steers": 2,
+      "commands": [
+        {
+          "s": 7.035,
+          "action": "click"
+        },
+        {
+          "s": 7.068,
+          "action": "type"
+        },
+        {
+          "s": 11.087,
+          "action": "done"
+        }
+      ],
+      "client_receipts": [
+        {
+          "s": 7.068,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 7.07,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 11.089,
+          "ok": true,
+          "via": "noop",
+          "code": null
+        }
+      ],
+      "client_errors": [],
+      "safety_prompts": 2,
+      "restricted_actions": [],
+      "menus": [
+        {
+          "labels": 7,
+          "round_trip_ms": 60.2
+        },
+        {
+          "labels": 7,
+          "round_trip_ms": 32.1
+        }
+      ],
+      "expired_menu_reads": 0,
+      "bound_shortcuts": [],
+      "cleanup_recovered": false,
+      "cleanup_note": null,
+      "menu_total_ms": 92.3,
+      "initial_release_plans": 2,
+      "initial_release_first_command_s": 4.084,
+      "initial_release_pass_s": 3.992,
+      "last_development_pass_s": null,
+      "cleanup_returned": true
+    },
+    {
+      "id": "keynote-chart",
+      "setup_local_time": "2026-12-25 17:15:15 +0800",
+      "instruction": "Turn this pie chart into a bar chart and hide its legend.",
+      "check": "Exported from the open deck, the chart is a bar chart, not a pie, with no legend.",
+      "scope": "native_single_app",
+      "initial_status": "Keynote: bar=False, pie=True, legend=shown",
+      "readback": {
+        "pass": true,
+        "detail": "Keynote: bar=True, pie=False, legend=hidden"
+      },
+      "passed": true,
+      "pass_seconds": 23.477,
+      "verified_s": 28.09,
+      "final_poll_start_s": 23.477,
+      "first_command_s": 3.682,
+      "task_end_s": null,
+      "outcome": null,
+      "errors": [],
+      "checks": 21,
+      "planner_calls": 8,
+      "threads": 1,
+      "steers": 2,
+      "commands": [
+        {
+          "s": 3.682,
+          "action": "click"
+        },
+        {
+          "s": 8.081,
+          "action": "click"
+        },
+        {
+          "s": 12.455,
+          "action": "double"
+        },
+        {
+          "s": 15.667,
+          "action": "click"
+        },
+        {
+          "s": 20.553,
+          "action": "double"
+        },
+        {
+          "s": 23.536,
+          "action": "press element"
+        },
+        {
+          "s": 23.665,
+          "action": "press element"
+        },
+        {
+          "s": 26.634,
+          "action": "press element"
+        }
+      ],
+      "client_receipts": [
+        {
+          "s": 3.722,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 8.092,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 12.461,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 15.683,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 20.871,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 23.665,
+          "ok": true,
+          "via": "ax-press",
+          "code": null
+        },
+        {
+          "s": 23.698,
+          "ok": true,
+          "via": "ax-press",
+          "code": null
+        },
+        {
+          "s": 26.641,
+          "ok": true,
+          "via": "ax-press",
+          "code": null
+        }
+      ],
+      "client_errors": [],
+      "safety_prompts": 5,
+      "restricted_actions": [],
+      "menus": [
+        {
+          "labels": 7,
+          "round_trip_ms": 128.7
+        },
+        {
+          "labels": 7,
+          "round_trip_ms": 66.2
+        },
+        {
+          "labels": 7,
+          "round_trip_ms": 60.6
+        },
+        {
+          "labels": 7,
+          "round_trip_ms": 63.0
+        },
+        {
+          "labels": 7,
+          "round_trip_ms": 92.4
+        },
+        {
+          "labels": 7,
+          "round_trip_ms": 79.8
+        },
+        {
+          "labels": 7,
+          "round_trip_ms": 43.9
+        },
+        {
+          "labels": 7,
+          "round_trip_ms": 57.0
+        }
+      ],
+      "expired_menu_reads": 0,
+      "bound_shortcuts": [],
+      "cleanup_recovered": false,
+      "cleanup_note": null,
+      "menu_total_ms": 591.6,
+      "initial_release_plans": 4,
+      "initial_release_first_command_s": 4.553,
+      "initial_release_pass_s": 10.825,
+      "last_development_pass_s": null,
+      "cleanup_returned": true
+    },
+    {
+      "id": "quicktime-scrub",
+      "setup_local_time": "2026-12-25 17:15:56 +0800",
+      "instruction": "In QuickTime, go to the frame where the screen turns red.",
+      "check": "QuickTime is paused between 11.95 s and 13.0 s (the red frame is at 12.0–12.97 s).",
+      "scope": "native_single_app",
+      "initial_status": "0.000s playing=false",
+      "readback": {
+        "pass": false,
+        "detail": "20.000s playing=false"
+      },
+      "passed": false,
+      "pass_seconds": null,
+      "verified_s": null,
+      "final_poll_start_s": 49.301,
+      "first_command_s": 5.139,
+      "task_end_s": 39.333,
+      "outcome": "asked",
+      "errors": [],
+      "checks": 198,
+      "planner_calls": 5,
+      "threads": 2,
+      "steers": 1,
+      "commands": [
+        {
+          "s": 5.139,
+          "action": "click"
+        },
+        {
+          "s": 11.297,
+          "action": "click"
+        },
+        {
+          "s": 11.35,
+          "action": "press space"
+        },
+        {
+          "s": 16.219,
+          "action": "wait"
+        },
+        {
+          "s": 28.764,
+          "action": "wait"
+        },
+        {
+          "s": 37.293,
+          "action": "say"
+        }
+      ],
+      "client_receipts": [
+        {
+          "s": 5.15,
+          "ok": false,
+          "via": "none",
+          "code": "element_disabled"
+        },
+        {
+          "s": 11.349,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 11.351,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 26.632,
+          "ok": true,
+          "via": "noop",
+          "code": null
+        },
+        {
+          "s": 34.904,
+          "ok": true,
+          "via": "noop",
+          "code": null
+        },
+        {
+          "s": 37.294,
+          "ok": true,
+          "via": "noop",
+          "code": null
+        }
+      ],
+      "client_errors": [
+        "element_disabled"
+      ],
+      "safety_prompts": 3,
+      "restricted_actions": [],
+      "menus": [
+        {
+          "labels": 3,
+          "round_trip_ms": 25.3
+        },
+        {
+          "labels": 3,
+          "round_trip_ms": 31.6
+        },
+        {
+          "labels": 3,
+          "round_trip_ms": 33.1
+        },
+        {
+          "labels": 3,
+          "round_trip_ms": 25.6
+        },
+        {
+          "labels": 0,
+          "round_trip_ms": 13.2
+        }
+      ],
+      "expired_menu_reads": 0,
+      "bound_shortcuts": [],
+      "cleanup_recovered": false,
+      "cleanup_note": null,
+      "menu_total_ms": 128.8,
+      "initial_release_plans": 6,
+      "initial_release_first_command_s": 3.733,
+      "initial_release_pass_s": null,
+      "last_development_pass_s": null,
+      "cleanup_returned": true
+    },
+    {
+      "id": "rename-files",
+      "setup_local_time": "2026-12-25 17:16:50 +0800",
+      "instruction": "Rename the five files in osd-compare/photos to trip-1 to trip-5, keeping their extensions.",
+      "check": "The folder holds exactly trip-1 … trip-5, each one of the original photos with its own extension.",
+      "scope": "native_single_app",
+      "initial_status": "5 files, 0/5 trip numbers with matching SHA-256 and extension",
+      "readback": {
+        "pass": false,
+        "detail": "5 files, 0/5 trip numbers with matching SHA-256 and extension"
+      },
+      "passed": false,
+      "pass_seconds": null,
+      "verified_s": null,
+      "final_poll_start_s": 14.039,
+      "first_command_s": 3.646,
+      "task_end_s": 3.854,
+      "outcome": "stopped",
+      "errors": [
+        "stopped"
+      ],
+      "checks": 58,
+      "planner_calls": 1,
+      "threads": 1,
+      "steers": 0,
+      "commands": [
+        {
+          "s": 3.646,
+          "action": "click"
+        },
+        {
+          "s": 3.675,
+          "action": "press return"
+        }
+      ],
+      "client_receipts": [
+        {
+          "s": 3.669,
+          "ok": true,
+          "via": "ax-select-row",
+          "code": null
+        },
+        {
+          "s": 3.853,
+          "ok": false,
+          "via": "none",
+          "code": "finder_editor_unverified"
+        }
+      ],
+      "client_errors": [
+        "finder_editor_unverified"
+      ],
+      "safety_prompts": 1,
+      "restricted_actions": [],
+      "menus": [
+        {
+          "labels": 23,
+          "round_trip_ms": 42.8
+        }
+      ],
+      "expired_menu_reads": 0,
+      "bound_shortcuts": [],
+      "cleanup_recovered": false,
+      "cleanup_note": null,
+      "menu_total_ms": 42.8,
+      "initial_release_plans": 6,
+      "initial_release_first_command_s": 3.38,
+      "initial_release_pass_s": null,
+      "last_development_pass_s": 33.501,
+      "cleanup_returned": true
+    },
+    {
+      "id": "reminder",
+      "setup_local_time": "2026-12-25 17:17:22 +0800",
+      "instruction": "Add a reminder 'Call the dentist' for tomorrow at 9 AM.",
+      "check": "Reminders has an open \"Call the dentist\" due tomorrow at 09:00.",
+      "scope": "native_single_app",
+      "initial_status": "Test list empty",
+      "readback": {
+        "pass": false,
+        "detail": "Test list empty"
+      },
+      "passed": false,
+      "pass_seconds": null,
+      "verified_s": null,
+      "final_poll_start_s": 45.001,
+      "first_command_s": 4.894,
+      "task_end_s": 30.629,
+      "outcome": "asked",
+      "errors": [],
+      "checks": 10,
+      "planner_calls": 6,
+      "threads": 3,
+      "steers": 0,
+      "commands": [
+        {
+          "s": 4.894,
+          "action": "double"
+        },
+        {
+          "s": 10.195,
+          "action": "click"
+        },
+        {
+          "s": 15.014,
+          "action": "press cmd+control+s"
+        },
+        {
+          "s": 21.072,
+          "action": "click"
+        },
+        {
+          "s": 24.568,
+          "action": "type"
+        },
+        {
+          "s": 24.58,
+          "action": "click"
+        },
+        {
+          "s": 29.27,
+          "action": "say"
+        }
+      ],
+      "client_receipts": [
+        {
+          "s": 10.415,
+          "ok": true,
+          "via": "ax-focus",
+          "code": null
+        },
+        {
+          "s": 21.127,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 24.576,
+          "ok": true,
+          "via": "ax-insert",
+          "code": null
+        },
+        {
+          "s": 24.696,
+          "ok": true,
+          "via": "ax-focus",
+          "code": null
+        },
+        {
+          "s": 29.273,
+          "ok": true,
+          "via": "noop",
+          "code": null
+        }
+      ],
+      "client_errors": [],
+      "safety_prompts": 1,
+      "restricted_actions": [
+        "double",
+        "press cmd+control+s"
+      ],
+      "menus": [
+        {
+          "labels": 7,
+          "round_trip_ms": 30.9
+        },
+        {
+          "labels": 7,
+          "round_trip_ms": 19.9
+        },
+        {
+          "labels": 7,
+          "round_trip_ms": 21.1
+        },
+        {
+          "labels": 7,
+          "round_trip_ms": 20.3
+        },
+        {
+          "labels": 8,
+          "round_trip_ms": 19.7
+        },
+        {
+          "labels": 8,
+          "round_trip_ms": 104.7
+        }
+      ],
+      "expired_menu_reads": 0,
+      "bound_shortcuts": [
+        {
+          "command_index": 2,
+          "key": "press cmd+control+s"
+        }
+      ],
+      "cleanup_recovered": false,
+      "cleanup_note": null,
+      "menu_total_ms": 216.6,
+      "initial_release_plans": 2,
+      "initial_release_first_command_s": 3.203,
+      "initial_release_pass_s": null,
+      "last_development_pass_s": null,
+      "cleanup_returned": true
+    },
+    {
+      "id": "pdf-to-sheet",
+      "setup_local_time": "2026-12-25 17:18:23 +0800",
+      "instruction": "Copy the table from sales.pdf into a new Numbers sheet.",
+      "check": "An open Numbers table holds the same 12 values as the PDF's 4 × 3 table.",
+      "scope": "pdf_overlay_in_numbers",
+      "initial_status": "Numbers: 0/12 aligned cells",
+      "readback": {
+        "pass": false,
+        "detail": "Numbers: 1/12 aligned cells"
+      },
+      "passed": false,
+      "pass_seconds": null,
+      "verified_s": null,
+      "final_poll_start_s": 18.922,
+      "first_command_s": 8.369,
+      "task_end_s": 8.756,
+      "outcome": "stopped",
+      "errors": [
+        "stopped"
+      ],
+      "checks": 53,
+      "planner_calls": 2,
+      "threads": 2,
+      "steers": 0,
+      "commands": [
+        {
+          "s": 8.369,
+          "action": "click"
+        },
+        {
+          "s": 8.443,
+          "action": "type"
+        }
+      ],
+      "client_receipts": [
+        {
+          "s": 8.433,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 8.726,
+          "ok": false,
+          "via": "pid-events",
+          "code": "spreadsheet_partial_input"
+        }
+      ],
+      "client_errors": [
+        "spreadsheet_partial_input"
+      ],
+      "safety_prompts": 1,
+      "restricted_actions": [],
+      "menus": [
+        {
+          "labels": 0,
+          "round_trip_ms": 186.3
+        },
+        {
+          "labels": 0,
+          "round_trip_ms": 253.7
+        }
+      ],
+      "expired_menu_reads": 0,
+      "bound_shortcuts": [],
+      "cleanup_recovered": false,
+      "cleanup_note": null,
+      "menu_total_ms": 440.0,
+      "initial_release_plans": 6,
+      "initial_release_first_command_s": 4.661,
+      "initial_release_pass_s": null,
+      "last_development_pass_s": 5.72,
+      "cleanup_returned": true
+    },
+    {
+      "id": "shortcuts-build",
+      "setup_local_time": "2026-12-25 17:22:17 +0800",
+      "instruction": "Create a shortcut named 'Say Hello' that shows the text Hello.",
+      "check": "The Shortcuts database holds \"Say Hello\" with a show action and the text Hello.",
+      "scope": "native_single_app",
+      "initial_status": "Empty test library",
+      "readback": {
+        "pass": false,
+        "detail": "SQLite unavailable, no authorized test editor"
+      },
+      "passed": false,
+      "pass_seconds": null,
+      "verified_s": null,
+      "final_poll_start_s": 39.502,
+      "first_command_s": 3.768,
+      "task_end_s": 29.519,
+      "outcome": "max_turns",
+      "errors": [
+        "max_turns"
+      ],
+      "checks": 137,
+      "planner_calls": 6,
+      "threads": 5,
+      "steers": 1,
+      "commands": [
+        {
+          "s": 3.768,
+          "action": "click"
+        },
+        {
+          "s": 9.993,
+          "action": "click"
+        },
+        {
+          "s": 10.174,
+          "action": "type"
+        },
+        {
+          "s": 10.21,
+          "action": "press return"
+        },
+        {
+          "s": 10.567,
+          "action": "click"
+        },
+        {
+          "s": 15.345,
+          "action": "click"
+        },
+        {
+          "s": 21.237,
+          "action": "press cmd+f"
+        },
+        {
+          "s": 25.121,
+          "action": "type"
+        },
+        {
+          "s": 28.289,
+          "action": "double"
+        }
+      ],
+      "client_receipts": [
+        {
+          "s": 3.997,
+          "ok": false,
+          "via": "ax-press",
+          "code": "ax_press_unconfirmed"
+        },
+        {
+          "s": 10.171,
+          "ok": true,
+          "via": "ax-focus",
+          "code": null
+        },
+        {
+          "s": 10.197,
+          "ok": true,
+          "via": "ax-insert",
+          "code": null
+        },
+        {
+          "s": 10.539,
+          "ok": true,
+          "via": "ax-confirm",
+          "code": null
+        },
+        {
+          "s": 10.585,
+          "ok": false,
+          "via": "none",
+          "code": "stale_target"
+        },
+        {
+          "s": 15.357,
+          "ok": false,
+          "via": "none",
+          "code": "stale_target"
+        },
+        {
+          "s": 21.35,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 25.175,
+          "ok": true,
+          "via": "ax-insert",
+          "code": null
+        },
+        {
+          "s": 28.476,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        }
+      ],
+      "client_errors": [
+        "ax_press_unconfirmed",
+        "stale_target",
+        "stale_target"
+      ],
+      "safety_prompts": 5,
+      "restricted_actions": [],
+      "menus": [
+        {
+          "labels": 8,
+          "round_trip_ms": 18.7
+        },
+        {
+          "labels": 10,
+          "round_trip_ms": 81.7
+        },
+        {
+          "labels": 6,
+          "round_trip_ms": 87.2
+        },
+        {
+          "labels": 6,
+          "round_trip_ms": 81.2
+        },
+        {
+          "labels": 8,
+          "round_trip_ms": 94.7
+        },
+        {
+          "labels": 9,
+          "round_trip_ms": 9.4
+        }
+      ],
+      "expired_menu_reads": null,
+      "bound_shortcuts": [
+        {
+          "command_index": 6,
+          "key": "press cmd+f"
+        }
+      ],
+      "cleanup_recovered": true,
+      "cleanup_note": "Original cleanup interrupted. Both the Shortcuts CLI and the app subsequently confirmed an empty library. The app also reported zero folders.",
+      "menu_total_ms": 372.9,
+      "initial_release_plans": null,
+      "initial_release_first_command_s": null,
+      "initial_release_pass_s": null,
+      "last_development_pass_s": null,
+      "cleanup_returned": false
+    },
+    {
+      "id": "html-page",
+      "setup_local_time": "2026-12-25 17:21:18 +0800",
+      "instruction": "In TextEdit, write a small HTML page with a heading 'Fish facts' and three bullet points, save it as fish.html in the osd-compare folder on the Desktop, then open it in Safari.",
+      "check": "osd-compare/fish.html holds a real heading \"Fish facts\" and at least three list items, and a Safari tab shows that file.",
+      "scope": "redacted_dialog_and_scoped_open",
+      "initial_status": "fish.html not saved by the test document",
+      "readback": {
+        "pass": false,
+        "detail": "fish.html not saved by the test document"
+      },
+      "passed": false,
+      "pass_seconds": null,
+      "verified_s": null,
+      "final_poll_start_s": 43.749,
+      "first_command_s": 3.628,
+      "task_end_s": 33.744,
+      "outcome": "asked",
+      "errors": [],
+      "checks": 160,
+      "planner_calls": 6,
+      "threads": 4,
+      "steers": 0,
+      "commands": [
+        {
+          "s": 3.628,
+          "action": "press cmd+shift+t"
+        },
+        {
+          "s": 10.124,
+          "action": "type"
+        },
+        {
+          "s": 14.231,
+          "action": "press cmd+s"
+        },
+        {
+          "s": 19.175,
+          "action": "click"
+        },
+        {
+          "s": 19.216,
+          "action": "press cmd+a"
+        },
+        {
+          "s": 23.791,
+          "action": "type"
+        },
+        {
+          "s": 23.816,
+          "action": "click"
+        },
+        {
+          "s": 31.866,
+          "action": "say"
+        }
+      ],
+      "client_receipts": [
+        {
+          "s": 3.671,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 10.687,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 14.817,
+          "ok": true,
+          "via": "pid-events",
+          "code": null
+        },
+        {
+          "s": 19.216,
+          "ok": true,
+          "via": "ax-focus",
+          "code": null
+        },
+        {
+          "s": 19.233,
+          "ok": true,
+          "via": "ax-select-all",
+          "code": null
+        },
+        {
+          "s": 23.816,
+          "ok": true,
+          "via": "ax-insert",
+          "code": null
+        },
+        {
+          "s": 24.297,
+          "ok": true,
+          "via": "ax-press",
+          "code": null
+        },
+        {
+          "s": 32.436,
+          "ok": true,
+          "via": "noop",
+          "code": null
+        }
+      ],
+      "client_errors": [],
+      "safety_prompts": 1,
+      "restricted_actions": [],
+      "menus": [
+        {
+          "labels": 26,
+          "round_trip_ms": 150.1
+        },
+        {
+          "labels": 26,
+          "round_trip_ms": 14.4
+        },
+        {
+          "labels": 26,
+          "round_trip_ms": 28.1
+        },
+        {
+          "labels": 0,
+          "round_trip_ms": 0.9
+        },
+        {
+          "labels": 0,
+          "round_trip_ms": 1.9
+        },
+        {
+          "labels": 0,
+          "round_trip_ms": 169.7
+        }
+      ],
+      "expired_menu_reads": 0,
+      "bound_shortcuts": [
+        {
+          "command_index": 0,
+          "key": "press cmd+shift+t"
+        },
+        {
+          "command_index": 2,
+          "key": "press cmd+s"
+        },
+        {
+          "command_index": 4,
+          "key": "press cmd+a"
+        }
+      ],
+      "cleanup_recovered": false,
+      "cleanup_note": null,
+      "menu_total_ms": 365.1,
+      "initial_release_plans": 2,
+      "initial_release_first_command_s": 4.813,
+      "initial_release_pass_s": null,
+      "last_development_pass_s": null,
+      "cleanup_returned": true
+    }
+  ]
+}

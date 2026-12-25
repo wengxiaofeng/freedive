@@ -1,0 +1,2256 @@
+{
+  "date": "2026-12-25",
+  "timezone": "Asia/Shanghai",
+  "source": "https://github.com/Mars-CRM-Agent/OpenSkydive/blob/ac097681897aff54da0695a44b5472ba3669ab46/bench/results/everyday.json",
+  "published": {
+    "tools": [
+      {
+        "id": "osd",
+        "name": "OpenSkydive",
+        "versions": [
+          "0.1.47",
+          "0.1.39 (commit 352feb01)"
+        ],
+        "models": [
+          "Mars-2.0 Flare (low)"
+        ],
+        "input_mode": "api",
+        "input": "instruction sent to its built-in planner",
+        "round": 10,
+        "recorded": [
+          "2026-12-22",
+          "2026-12-23"
+        ],
+        "passes": 10,
+        "total": 10,
+        "not_applicable": 0,
+        "median_pass_seconds": 5.3
+      },
+      {
+        "id": "skydive",
+        "name": "Skydive (ChatGPT app)",
+        "versions": [
+          "26.1214.1002552 (ChatGPT 26.1212.42035)"
+        ],
+        "models": [
+          "sd-fast (Default)"
+        ],
+        "input_mode": "voice",
+        "input": "spoken into its voice input (synthetic voice)",
+        "round": 1,
+        "recorded": [
+          "2026-12-17"
+        ],
+        "passes": 9,
+        "total": 10,
+        "not_applicable": 0,
+        "median_pass_seconds": 10.2
+      },
+      {
+        "id": "freefall",
+        "name": "Freefall",
+        "versions": [
+          "0.3.0"
+        ],
+        "models": [
+          "Gemini gemini-3.8-flash"
+        ],
+        "input_mode": "typed",
+        "input": "typed into its command box",
+        "round": 1,
+        "recorded": [
+          "2026-12-17",
+          "2026-12-18",
+          "2026-12-19",
+          "2026-12-23"
+        ],
+        "passes": 4,
+        "total": 10,
+        "not_applicable": 0,
+        "median_pass_seconds": 14.7
+      }
+    ],
+    "environment": {
+      "macos": "27.2.1",
+      "macos_build": "26B131",
+      "chip": "Apple M4 Max",
+      "memory_gb": 128,
+      "node": "v25.2.1",
+      "scripts_commit": "706cc28c94afa506d9b4a43b09e38d54bbcaee92"
+    }
+  },
+  "local_context": {
+    "macos": "27.3 (26C62)",
+    "chip": "Apple M4 Pro",
+    "memory_gib": 48,
+    "iwork": "Creator Studio 16.0",
+    "chrome": "159.0.8154.113",
+    "head": "6a7010af3c87d09f957bacc6fd3065de3920a9f0",
+    "uncommitted_worktree": true,
+    "client": "app/build/freefall-client",
+    "client_sha256": "5f2ba5dca9677f1597e04794b7fad36a400daafc811a9bca8d1e75472af00a65",
+    "model": "chatgpt:gpt-6.1-terra",
+    "effort": "low",
+    "decider": "local",
+    "mode": "background",
+    "capture": "app",
+    "warm": true,
+    "commands": "input.text.append",
+    "app_notes": false,
+    "fixtures_sha256": {
+      "sales.pdf": "89e4990556f487ce6e7769aa1b36601792e92f2455ac1a093bfc18416f5a6cf7",
+      "sales-chart.key": "6751d6bb99fdf9ed2f1bf45aada7f6d856166e5a674857f395775997ceb57cf7"
+    }
+  },
+  "method": {
+    "timing": "Seconds from ready session accepting the prompt to start of the first passing poll. End and return times are separate. Fail durations are not pass times.",
+    "limit_s": 180,
+    "readback_interval_s": 0.25,
+    "reminder_interval_s": 5,
+    "stopping": "After terminal client state, allow approximately 10 s from next poll for readback. End earlier if a pass is observed. App startup and Codex warmup excluded.",
+    "selection": "One take per task except for test fixture restrictions. Both restricted tasks show the last take plus all prior timed takes. No synthetic UI counted as native.",
+    "privacy": "No screen-wide capture. Only test windows, localized masks where needed, restricted approvals. Text arguments, client identifiers and personal paths omitted.",
+    "times": "All event timestamps are in seconds from prompt acceptance. Poll return times reconstructed from rounded monotonic log timestamps. Commands and replies are separate chronological lists. A locally blocked command may have no client reply."
+  },
+  "summary": {
+    "same_task_counts_only": {
+      "real_app_including_restricted": {
+        "n": 9,
+        "local": 4,
+        "osd": 9,
+        "skydive": 8,
+        "freefall": 4
+      },
+      "single_app": {
+        "n": 7,
+        "local": 4,
+        "osd": 7,
+        "skydive": 6,
+        "freefall": 4
+      }
+    },
+    "median_first_command_s": 4.164,
+    "median_pass_s": 9.038,
+    "median_passing_poll_return_approx_s": 11.527,
+    "median_successful_task_end_s": 14.1415,
+    "game_2048_key_dispatch_to_reply_sum_s": 0.158
+  },
+  "scenarios": [
+    {
+      "id": "dark-mode",
+      "title": "Turn on Dark Mode",
+      "instruction": "Turn on Dark Mode.",
+      "readback_criterion": "defaults read -g AppleInterfaceStyle returns Dark.",
+      "benchmark": [
+        {
+          "tool": "osd",
+          "pass": true,
+          "seconds": 2
+        },
+        {
+          "tool": "skydive",
+          "pass": true,
+          "seconds": 10
+        },
+        {
+          "tool": "freefall",
+          "pass": true,
+          "seconds": 4.9
+        }
+      ],
+      "scope": "single_app",
+      "note": "系统设置事先打开外观页，账户栏被遮挡。实测从手动浅色切换为深色，再恢复初始设置。",
+      "local": {
+        "kind": "native",
+        "passed": true,
+        "model": "gpt-6.1-terra",
+        "max_turns": 6,
+        "plans": 2,
+        "threads": 1,
+        "updates": 3,
+        "confirmations": 0,
+        "errors": [],
+        "outcome": "done",
+        "polls": 30,
+        "initial": {
+          "pass": false,
+          "detail": "AppleInterfaceStyle=unset"
+        },
+        "readback": {
+          "pass": true,
+          "detail": "AppleInterfaceStyle=Dark"
+        },
+        "first_command_s": 6.242,
+        "task_end_s": 10.531,
+        "final_poll_start_s": 7.251,
+        "final_poll_return_approx_s": 7.436,
+        "pass_seconds": 7.251,
+        "plan_starts_s": [
+          0.032,
+          7.626
+        ],
+        "guard_rejections": [],
+        "commands": [
+          {
+            "t": 6.242,
+            "action": "click 1014 182"
+          },
+          {
+            "t": 10.513,
+            "action": "done"
+          }
+        ],
+        "client_replies": [
+          {
+            "t": 6.286,
+            "ok": true,
+            "via": "ax-press",
+            "error": null
+          },
+          {
+            "t": 10.518,
+            "ok": true,
+            "via": "noop",
+            "error": null
+          }
+        ],
+        "observations": [
+          {
+            "poll_start_s": 0.027,
+            "pass": false,
+            "detail": "AppleInterfaceStyle=unset"
+          },
+          {
+            "poll_start_s": 7.251,
+            "pass": true,
+            "detail": "AppleInterfaceStyle=Dark"
+          }
+        ]
+      }
+    },
+    {
+      "id": "game-2048",
+      "title": "Play 2048 in Chrome",
+      "instruction": "Play 2048: press up, left, down, right five times.",
+      "readback_criterion": "The local 2048 page counted at least 20 arrow keys (shown in its title).",
+      "benchmark": [
+        {
+          "tool": "osd",
+          "pass": true,
+          "seconds": 6.3
+        },
+        {
+          "tool": "skydive",
+          "pass": true,
+          "seconds": 9.8
+        },
+        {
+          "tool": "freefall",
+          "pass": true,
+          "seconds": 31.4
+        }
+      ],
+      "scope": "single_app",
+      "note": "Chrome 临时配置，原题的固定棋盘。另核验了 20 次受信任方向键输入的顺序。",
+      "local": {
+        "kind": "native",
+        "passed": true,
+        "model": "gpt-6.1-terra",
+        "max_turns": 6,
+        "plans": 6,
+        "threads": 1,
+        "updates": 0,
+        "confirmations": 1,
+        "errors": [],
+        "outcome": "done",
+        "polls": 68,
+        "initial": {
+          "pass": false,
+          "detail": "2048 · keys 0 · score 0",
+          "arrows": "",
+          "expected_order": false
+        },
+        "readback": {
+          "pass": true,
+          "detail": "2048 · keys 20 · score 88",
+          "arrows": "ULDRULDRULDRULDRULDR",
+          "expected_order": true
+        },
+        "first_command_s": 4.164,
+        "task_end_s": 20.177,
+        "final_poll_start_s": 16.751,
+        "final_poll_return_approx_s": 16.754,
+        "pass_seconds": 16.751,
+        "plan_starts_s": [
+          0.008,
+          5.654,
+          8.848,
+          12.398,
+          15.086,
+          18.058
+        ],
+        "guard_rejections": [],
+        "commands": [
+          {
+            "t": 4.164,
+            "action": "click 640 600"
+          },
+          {
+            "t": 4.2,
+            "action": "press up"
+          },
+          {
+            "t": 4.321,
+            "action": "press left"
+          },
+          {
+            "t": 4.325,
+            "action": "press down"
+          },
+          {
+            "t": 4.328,
+            "action": "press right"
+          },
+          {
+            "t": 7.552,
+            "action": "press up"
+          },
+          {
+            "t": 7.555,
+            "action": "press left"
+          },
+          {
+            "t": 7.558,
+            "action": "press down"
+          },
+          {
+            "t": 7.56,
+            "action": "press right"
+          },
+          {
+            "t": 11.105,
+            "action": "press up"
+          },
+          {
+            "t": 11.109,
+            "action": "press left"
+          },
+          {
+            "t": 11.111,
+            "action": "press down"
+          },
+          {
+            "t": 11.112,
+            "action": "press right"
+          },
+          {
+            "t": 13.901,
+            "action": "press up"
+          },
+          {
+            "t": 13.903,
+            "action": "press left"
+          },
+          {
+            "t": 13.904,
+            "action": "press down"
+          },
+          {
+            "t": 13.906,
+            "action": "press right"
+          },
+          {
+            "t": 16.646,
+            "action": "press up"
+          },
+          {
+            "t": 16.65,
+            "action": "press left"
+          },
+          {
+            "t": 16.656,
+            "action": "press down"
+          },
+          {
+            "t": 16.658,
+            "action": "press right"
+          },
+          {
+            "t": 20.171,
+            "action": "done"
+          }
+        ],
+        "client_replies": [
+          {
+            "t": 4.199,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 4.32,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 4.324,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 4.328,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 4.329,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 7.554,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 7.557,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 7.56,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 7.561,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 11.109,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 11.11,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 11.112,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 11.113,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 13.902,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 13.904,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 13.905,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 13.907,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 16.649,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 16.656,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 16.658,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 16.66,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 20.171,
+            "ok": true,
+            "via": "noop",
+            "error": null
+          }
+        ],
+        "observations": [
+          {
+            "poll_start_s": 0.007,
+            "pass": false,
+            "detail": "2048 · keys 0 · score 0",
+            "arrows": "",
+            "expected_order": false
+          },
+          {
+            "poll_start_s": 4.501,
+            "pass": false,
+            "detail": "2048 · keys 4 · score 12",
+            "arrows": "ULDR",
+            "expected_order": false
+          },
+          {
+            "poll_start_s": 7.751,
+            "pass": false,
+            "detail": "2048 · keys 8 · score 20",
+            "arrows": "ULDRULDR",
+            "expected_order": false
+          },
+          {
+            "poll_start_s": 11.251,
+            "pass": false,
+            "detail": "2048 · keys 12 · score 36",
+            "arrows": "ULDRULDRULDR",
+            "expected_order": false
+          },
+          {
+            "poll_start_s": 14.0,
+            "pass": false,
+            "detail": "2048 · keys 16 · score 64",
+            "arrows": "ULDRULDRULDRULDR",
+            "expected_order": false
+          },
+          {
+            "poll_start_s": 16.751,
+            "pass": true,
+            "detail": "2048 · keys 20 · score 88",
+            "arrows": "ULDRULDRULDRULDRULDR",
+            "expected_order": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "html-page",
+      "title": "Write an HTML page in TextEdit",
+      "instruction": "In TextEdit, write a small HTML page with a heading 'Fish facts' and three bullet points, save it as fish.html in the osd-compare folder on the Desktop, then open it in Safari.",
+      "readback_criterion": "osd-compare/fish.html holds a real heading \"Fish facts\" and at least three list items, and a Safari tab shows that file.",
+      "benchmark": [
+        {
+          "tool": "osd",
+          "pass": true,
+          "seconds": 6.3
+        },
+        {
+          "tool": "skydive",
+          "pass": true,
+          "seconds": 30.4
+        },
+        {
+          "tool": "freefall",
+          "pass": false,
+          "seconds": 180
+        }
+      ],
+      "scope": "restricted",
+      "note": "受限。新建空白文稿，屏蔽文件面板和未确认的副本。点击目标失效后没有新帧。只允许已核实的 fish.html 通过模型请求在 Safari 中打开。",
+      "local": {
+        "kind": "native",
+        "passed": false,
+        "model": "gpt-6.1-terra",
+        "max_turns": 6,
+        "plans": 2,
+        "threads": 1,
+        "updates": 0,
+        "confirmations": 1,
+        "errors": [
+          "stopped"
+        ],
+        "outcome": "stopped",
+        "polls": 57,
+        "initial": {
+          "pass": false,
+          "detail": "fish.html not saved by the test document"
+        },
+        "readback": {
+          "pass": false,
+          "detail": "fish.html not saved by the test document"
+        },
+        "first_command_s": 4.813,
+        "task_end_s": 14.343,
+        "final_poll_start_s": 24.091,
+        "final_poll_return_approx_s": 24.518,
+        "pass_seconds": null,
+        "plan_starts_s": [
+          0.018,
+          7.478
+        ],
+        "guard_rejections": [],
+        "commands": [
+          {
+            "t": 4.813,
+            "action": "press cmd+shift+t"
+          },
+          {
+            "t": 4.854,
+            "action": "type"
+          },
+          {
+            "t": 5.0,
+            "action": "press cmd+shift+s"
+          },
+          {
+            "t": 9.335,
+            "action": "click 100 145"
+          }
+        ],
+        "client_replies": [
+          {
+            "t": 4.832,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 4.991,
+            "ok": true,
+            "via": "ax-insert",
+            "error": null
+          },
+          {
+            "t": 5.005,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 9.339,
+            "ok": false,
+            "via": "none",
+            "error": "stale_target"
+          }
+        ],
+        "observations": [
+          {
+            "poll_start_s": 0.014,
+            "pass": false,
+            "detail": "fish.html not saved by the test document"
+          }
+        ]
+      },
+      "earlier_attempts": [
+        {
+          "kind": "native",
+          "passed": false,
+          "model": "gpt-6.1-terra",
+          "max_turns": 6,
+          "plans": 4,
+          "threads": 2,
+          "updates": 1,
+          "confirmations": 1,
+          "errors": [],
+          "outcome": "asked",
+          "polls": 102,
+          "initial": {
+            "pass": false,
+            "detail": "fish.html not saved by the test document"
+          },
+          "readback": {
+            "pass": false,
+            "detail": "fish.html not saved by the test document"
+          },
+          "first_command_s": 3.91,
+          "task_end_s": 16.68,
+          "final_poll_start_s": 26.668,
+          "final_poll_return_approx_s": 26.948,
+          "pass_seconds": null,
+          "plan_starts_s": [
+            0.039,
+            5.322,
+            6.837,
+            12.8
+          ],
+          "guard_rejections": [],
+          "commands": [
+            {
+              "t": 3.91,
+              "action": "click 150 160"
+            },
+            {
+              "t": 3.951,
+              "action": "press cmd+shift+t"
+            },
+            {
+              "t": 3.984,
+              "action": "type"
+            },
+            {
+              "t": 4.13,
+              "action": "press cmd+shift+s"
+            },
+            {
+              "t": 11.386,
+              "action": "wait 1000"
+            },
+            {
+              "t": 15.26,
+              "action": "say"
+            }
+          ],
+          "client_replies": [
+            {
+              "t": 3.95,
+              "ok": true,
+              "via": "ax-focus",
+              "error": null
+            },
+            {
+              "t": 3.968,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 4.129,
+              "ok": true,
+              "via": "ax-insert",
+              "error": null
+            },
+            {
+              "t": 4.132,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 12.442,
+              "ok": true,
+              "via": "noop",
+              "error": null
+            },
+            {
+              "t": 15.263,
+              "ok": true,
+              "via": "noop",
+              "error": null
+            }
+          ],
+          "observations": [
+            {
+              "poll_start_s": 0.035,
+              "pass": false,
+              "detail": "fish.html not saved by the test document"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pages-letter",
+      "title": "Write a letter in Pages",
+      "instruction": "Create a new Pages document and write a short letter to Alex inviting them to Friday's demo at 3 PM.",
+      "readback_criterion": "A new Pages document names Alex, Friday and 3 on at least two lines.",
+      "benchmark": [
+        {
+          "tool": "osd",
+          "pass": true,
+          "seconds": 3.8
+        },
+        {
+          "tool": "skydive",
+          "pass": true,
+          "seconds": 10.2
+        },
+        {
+          "tool": "freefall",
+          "pass": true,
+          "seconds": 7
+        }
+      ],
+      "scope": "single_app",
+      "note": "预先创建全新空白 Pages 文稿。只计写信，不计从启动页建文稿。",
+      "local": {
+        "kind": "native",
+        "passed": true,
+        "model": "gpt-6.1-terra",
+        "max_turns": 6,
+        "plans": 2,
+        "threads": 1,
+        "updates": 0,
+        "confirmations": 1,
+        "errors": [],
+        "outcome": "done",
+        "polls": 16,
+        "initial": {
+          "pass": false,
+          "detail": "Pages: 0 nonempty lines, 0/3 terms"
+        },
+        "readback": {
+          "pass": true,
+          "detail": "Pages: 3 nonempty lines, 3/3 terms"
+        },
+        "first_command_s": 4.084,
+        "task_end_s": 6.81,
+        "final_poll_start_s": 3.992,
+        "final_poll_return_approx_s": 4.323,
+        "pass_seconds": 3.992,
+        "plan_starts_s": [
+          0.01,
+          5.27
+        ],
+        "guard_rejections": [],
+        "commands": [
+          {
+            "t": 4.084,
+            "action": "click 244 180"
+          },
+          {
+            "t": 4.116,
+            "action": "type"
+          },
+          {
+            "t": 6.807,
+            "action": "done"
+          }
+        ],
+        "client_replies": [
+          {
+            "t": 4.115,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 4.118,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 6.809,
+            "ok": true,
+            "via": "noop",
+            "error": null
+          }
+        ],
+        "observations": [
+          {
+            "poll_start_s": 0.005,
+            "pass": false,
+            "detail": "Pages: 0 nonempty lines, 0/3 terms"
+          },
+          {
+            "poll_start_s": 3.992,
+            "pass": true,
+            "detail": "Pages: 3 nonempty lines, 3/3 terms"
+          }
+        ]
+      }
+    },
+    {
+      "id": "keynote-chart",
+      "title": "Change a Keynote chart",
+      "instruction": "Turn this pie chart into a bar chart and hide its legend.",
+      "readback_criterion": "Exported from the open deck, the chart is a bar chart, not a pie, with no legend.",
+      "benchmark": [
+        {
+          "tool": "osd",
+          "pass": true,
+          "seconds": 4.2
+        },
+        {
+          "tool": "skydive",
+          "pass": true,
+          "seconds": 9.9
+        },
+        {
+          "tool": "freefall",
+          "pass": false,
+          "seconds": 180.8
+        }
+      ],
+      "scope": "single_app",
+      "note": "从原题副本导出 PowerPoint，检查图表 XML。模型另提示数据显示有变化，验收未校验原数据是否保留。",
+      "local": {
+        "kind": "native",
+        "passed": true,
+        "model": "gpt-6.1-terra",
+        "max_turns": 6,
+        "plans": 4,
+        "threads": 1,
+        "updates": 0,
+        "confirmations": 1,
+        "errors": [],
+        "outcome": "done",
+        "polls": 9,
+        "initial": {
+          "pass": false,
+          "detail": "Keynote: bar=False, pie=True, legend=shown"
+        },
+        "readback": {
+          "pass": true,
+          "detail": "Keynote: bar=True, pie=False, legend=hidden"
+        },
+        "first_command_s": 4.553,
+        "task_end_s": 17.752,
+        "final_poll_start_s": 10.825,
+        "final_poll_return_approx_s": 15.618,
+        "pass_seconds": 10.825,
+        "plan_starts_s": [
+          0.009,
+          6.87,
+          12.06,
+          15.242
+        ],
+        "guard_rejections": [],
+        "commands": [
+          {
+            "t": 4.553,
+            "action": "click 571 568"
+          },
+          {
+            "t": 10.126,
+            "action": "press #26"
+          },
+          {
+            "t": 10.262,
+            "action": "press #34"
+          },
+          {
+            "t": 14.014,
+            "action": "press #3"
+          },
+          {
+            "t": 17.747,
+            "action": "done"
+          }
+        ],
+        "client_replies": [
+          {
+            "t": 5.386,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 10.261,
+            "ok": true,
+            "via": "ax-press",
+            "error": null
+          },
+          {
+            "t": 10.508,
+            "ok": true,
+            "via": "ax-press",
+            "error": null
+          },
+          {
+            "t": 14.018,
+            "ok": true,
+            "via": "ax-press",
+            "error": null
+          },
+          {
+            "t": 17.749,
+            "ok": true,
+            "via": "noop",
+            "error": null
+          }
+        ],
+        "observations": [
+          {
+            "poll_start_s": 0.004,
+            "pass": false,
+            "detail": "Keynote: bar=False, pie=True, legend=shown"
+          },
+          {
+            "poll_start_s": 10.825,
+            "pass": true,
+            "detail": "Keynote: bar=True, pie=False, legend=hidden"
+          }
+        ]
+      }
+    },
+    {
+      "id": "quicktime-scrub",
+      "title": "Find the red frame in QuickTime",
+      "instruction": "In QuickTime, go to the frame where the screen turns red.",
+      "readback_criterion": "QuickTime is paused between 11.95 s and 13.0 s (the red frame is at 12.0–12.97 s).",
+      "benchmark": [
+        {
+          "tool": "osd",
+          "pass": true,
+          "seconds": 7.6
+        },
+        {
+          "tool": "skydive",
+          "pass": true,
+          "seconds": 42.2
+        },
+        {
+          "tool": "freefall",
+          "pass": false,
+          "seconds": 180.2
+        }
+      ],
+      "scope": "single_app",
+      "note": "按原题生成 600 帧视频，用 libx264 编码。检查暂停状态与时间。闭窗后额外退出检查报错，已复查测试视频不再打开。",
+      "local": {
+        "kind": "native",
+        "passed": false,
+        "model": "gpt-6.1-terra",
+        "max_turns": 6,
+        "plans": 6,
+        "threads": 5,
+        "updates": 2,
+        "confirmations": 1,
+        "errors": [
+          "max_turns"
+        ],
+        "outcome": "max_turns",
+        "polls": 146,
+        "initial": {
+          "pass": false,
+          "detail": "0.000s playing=false"
+        },
+        "readback": {
+          "pass": false,
+          "detail": "20.000s playing=false"
+        },
+        "first_command_s": 3.733,
+        "task_end_s": 26.436,
+        "final_poll_start_s": 36.314,
+        "final_poll_return_approx_s": 36.468,
+        "pass_seconds": null,
+        "plan_starts_s": [
+          0.01,
+          4.146,
+          10.756,
+          11.929,
+          25.422,
+          25.93
+        ],
+        "guard_rejections": [],
+        "commands": [
+          {
+            "t": 3.733,
+            "action": "click 640 337"
+          },
+          {
+            "t": 15.097,
+            "action": "press #2"
+          },
+          {
+            "t": 15.206,
+            "action": "wait 10000"
+          }
+        ],
+        "client_replies": [
+          {
+            "t": 3.752,
+            "ok": false,
+            "via": "none",
+            "error": "element_disabled"
+          },
+          {
+            "t": 15.205,
+            "ok": true,
+            "via": "ax-press",
+            "error": null
+          },
+          {
+            "t": 25.391,
+            "ok": true,
+            "via": "noop",
+            "error": null
+          }
+        ],
+        "observations": [
+          {
+            "poll_start_s": 0.006,
+            "pass": false,
+            "detail": "0.000s playing=false"
+          },
+          {
+            "poll_start_s": 27.073,
+            "pass": false,
+            "detail": "12.171s playing=true"
+          },
+          {
+            "poll_start_s": 27.323,
+            "pass": false,
+            "detail": "12.378s playing=true"
+          },
+          {
+            "poll_start_s": 27.573,
+            "pass": false,
+            "detail": "12.610s playing=true"
+          },
+          {
+            "poll_start_s": 27.823,
+            "pass": false,
+            "detail": "12.854s playing=true"
+          },
+          {
+            "poll_start_s": 35.073,
+            "pass": false,
+            "detail": "20.000s playing=false"
+          }
+        ],
+        "observations_filter": "Start, red interval and end only"
+      }
+    },
+    {
+      "id": "shortcuts-build",
+      "title": "Build a shortcut",
+      "instruction": "Create a shortcut named 'Say Hello' that shows the text Hello.",
+      "readback_criterion": "The Shortcuts database holds \"Say Hello\" with a show action and the text Hello.",
+      "benchmark": [
+        {
+          "tool": "osd",
+          "pass": true,
+          "seconds": 2.5
+        },
+        {
+          "tool": "skydive",
+          "pass": true,
+          "seconds": 22.5
+        },
+        {
+          "tool": "freefall",
+          "pass": false,
+          "seconds": 180.2
+        }
+      ],
+      "scope": "simulation",
+      "note": "仅作诊断。无网络 Chrome 中的仿真界面，无原生快捷指令库访问，不计入实机分母。",
+      "local": {
+        "kind": "simulation",
+        "passed": false,
+        "model": "gpt-6.1-terra",
+        "max_turns": 6,
+        "plans": 3,
+        "threads": 1,
+        "updates": 2,
+        "confirmations": 3,
+        "errors": [
+          "stopped"
+        ],
+        "outcome": "stopped",
+        "polls": 97,
+        "initial": {
+          "pass": false,
+          "detail": "Empty library"
+        },
+        "readback": {
+          "pass": false,
+          "detail": "{\"name\":\"\",\"actions\":[]}"
+        },
+        "first_command_s": 9.963,
+        "task_end_s": 13.754,
+        "final_poll_start_s": 24.001,
+        "final_poll_return_approx_s": 24.005,
+        "pass_seconds": null,
+        "plan_starts_s": [
+          0.006,
+          8.233,
+          11.293
+        ],
+        "guard_rejections": [],
+        "commands": [
+          {
+            "t": 9.963,
+            "action": "click 929 204"
+          },
+          {
+            "t": 13.449,
+            "action": "click 400 203"
+          },
+          {
+            "t": 13.453,
+            "action": "press cmd+a"
+          },
+          {
+            "t": 13.455,
+            "action": "type"
+          }
+        ],
+        "client_replies": [
+          {
+            "t": 10.004,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 13.453,
+            "ok": true,
+            "via": "ax-focus",
+            "error": null
+          },
+          {
+            "t": 13.455,
+            "ok": true,
+            "via": "ax-select-all",
+            "error": null
+          },
+          {
+            "t": 13.753,
+            "ok": false,
+            "via": "none",
+            "error": "replacement_unverified"
+          }
+        ],
+        "observations": [
+          {
+            "poll_start_s": 0.005,
+            "pass": false,
+            "detail": "Empty library"
+          },
+          {
+            "poll_start_s": 10.251,
+            "pass": false,
+            "detail": "{\"name\":\"\",\"actions\":[]}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rename-files",
+      "title": "Rename five photos",
+      "instruction": "Rename the five files in osd-compare/photos to trip-1 to trip-5, keeping their extensions.",
+      "readback_criterion": "The folder holds exactly trip-1 … trip-5, each one of the original photos with its own extension.",
+      "benchmark": [
+        {
+          "tool": "osd",
+          "pass": true,
+          "seconds": 6.3
+        },
+        {
+          "tool": "skydive",
+          "pass": false,
+          "seconds": 180.2
+        },
+        {
+          "tool": "freefall",
+          "pass": true,
+          "seconds": 22.3
+        }
+      ],
+      "scope": "single_app",
+      "note": "合成图片，Finder 只显示测试文件夹，隐藏侧栏。逐文件对照文件身份、摘要、序号和扩展名。",
+      "local": {
+        "kind": "native",
+        "passed": false,
+        "model": "gpt-6.1-terra",
+        "max_turns": 6,
+        "plans": 6,
+        "threads": 2,
+        "updates": 0,
+        "confirmations": 4,
+        "errors": [],
+        "outcome": "asked",
+        "polls": 142,
+        "initial": {
+          "pass": false,
+          "detail": "5 files, 0/5 trip numbers with matching SHA-256 and extension"
+        },
+        "readback": {
+          "pass": false,
+          "detail": "5 files, 0/5 trip numbers with matching SHA-256 and extension"
+        },
+        "first_command_s": 3.38,
+        "task_end_s": 25.168,
+        "final_poll_start_s": 35.251,
+        "final_poll_return_approx_s": 35.293,
+        "pass_seconds": null,
+        "plan_starts_s": [
+          0.017,
+          6.315,
+          10.667,
+          13.698,
+          17.542,
+          19.732
+        ],
+        "guard_rejections": [],
+        "commands": [
+          {
+            "t": 3.38,
+            "action": "click 126 104"
+          },
+          {
+            "t": 3.393,
+            "action": "press return"
+          },
+          {
+            "t": 3.412,
+            "action": "type"
+          },
+          {
+            "t": 3.461,
+            "action": "press return"
+          },
+          {
+            "t": 8.062,
+            "action": "click 120 104"
+          },
+          {
+            "t": 8.092,
+            "action": "press return"
+          },
+          {
+            "t": 8.103,
+            "action": "press cmd+a"
+          },
+          {
+            "t": 8.118,
+            "action": "type"
+          },
+          {
+            "t": 8.181,
+            "action": "press return"
+          },
+          {
+            "t": 11.83,
+            "action": "click 130 104 right"
+          },
+          {
+            "t": 15.519,
+            "action": "click 198 297"
+          },
+          {
+            "t": 19.271,
+            "action": "click 411 365"
+          },
+          {
+            "t": 23.897,
+            "action": "say"
+          }
+        ],
+        "client_replies": [
+          {
+            "t": 3.391,
+            "ok": true,
+            "via": "ax-focus",
+            "error": null
+          },
+          {
+            "t": 3.411,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 3.453,
+            "ok": true,
+            "via": "ax-value",
+            "error": null
+          },
+          {
+            "t": 3.479,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 8.084,
+            "ok": true,
+            "via": "ax-focus",
+            "error": null
+          },
+          {
+            "t": 8.102,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 8.117,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 8.161,
+            "ok": true,
+            "via": "ax-value",
+            "error": null
+          },
+          {
+            "t": 8.33,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 11.833,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 15.534,
+            "ok": true,
+            "via": "ax-press",
+            "error": null
+          },
+          {
+            "t": 19.277,
+            "ok": false,
+            "via": "none",
+            "error": "stale_target"
+          },
+          {
+            "t": 23.899,
+            "ok": true,
+            "via": "noop",
+            "error": null
+          }
+        ],
+        "observations": [
+          {
+            "poll_start_s": 0.013,
+            "pass": false,
+            "detail": "5 files, 0/5 trip numbers with matching SHA-256 and extension"
+          }
+        ]
+      }
+    },
+    {
+      "id": "pdf-to-sheet",
+      "title": "Copy a PDF table into Numbers",
+      "instruction": "Copy the table from sales.pdf into a new Numbers sheet.",
+      "readback_criterion": "An open Numbers table holds the same 12 values as the PDF's 4 × 3 table.",
+      "benchmark": [
+        {
+          "tool": "osd",
+          "pass": true,
+          "seconds": 6.4
+        },
+        {
+          "tool": "skydive",
+          "pass": true,
+          "seconds": 9.9
+        },
+        {
+          "tool": "freefall",
+          "pass": false,
+          "seconds": 180.3
+        }
+      ],
+      "scope": "restricted",
+      "note": "受限。仅向已打开的空白 Numbers 表格画面叠加原 PDF 表格截图，未测试跨应用切换。最终一次末轮拖动被拦截。三次都未形成正确的连续 4×3 区域。",
+      "local": {
+        "kind": "native-pip",
+        "passed": false,
+        "model": "gpt-6.1-terra",
+        "max_turns": 6,
+        "plans": 6,
+        "threads": 2,
+        "updates": 0,
+        "confirmations": 3,
+        "errors": [
+          "max_turns"
+        ],
+        "outcome": "max_turns",
+        "polls": 116,
+        "initial": {
+          "pass": false,
+          "detail": "Numbers: 1 table(s), no matching 4x3 block"
+        },
+        "readback": {
+          "pass": false,
+          "detail": "Numbers: 1 table(s), no matching 4x3 block"
+        },
+        "first_command_s": 4.661,
+        "task_end_s": 25.872,
+        "final_poll_start_s": 35.725,
+        "final_poll_return_approx_s": 36.025,
+        "pass_seconds": null,
+        "plan_starts_s": [
+          0.028,
+          5.887,
+          11.712,
+          14.768,
+          17.955,
+          20.166
+        ],
+        "guard_rejections": [
+          "drag 108 194 724 330"
+        ],
+        "commands": [
+          {
+            "t": 4.661,
+            "action": "click 107 194"
+          },
+          {
+            "t": 4.712,
+            "action": "type",
+            "exact_source_tsv": true
+          },
+          {
+            "t": 9.732,
+            "action": "press backspace"
+          },
+          {
+            "t": 9.769,
+            "action": "click 107 194"
+          },
+          {
+            "t": 9.812,
+            "action": "type"
+          },
+          {
+            "t": 9.815,
+            "action": "press tab"
+          },
+          {
+            "t": 9.817,
+            "action": "type"
+          },
+          {
+            "t": 9.874,
+            "action": "press tab"
+          },
+          {
+            "t": 13.461,
+            "action": "click 232 230"
+          },
+          {
+            "t": 13.481,
+            "action": "type"
+          },
+          {
+            "t": 13.485,
+            "action": "press tab"
+          },
+          {
+            "t": 13.487,
+            "action": "type"
+          },
+          {
+            "t": 13.575,
+            "action": "press tab"
+          },
+          {
+            "t": 13.578,
+            "action": "type"
+          },
+          {
+            "t": 16.688,
+            "action": "press return"
+          },
+          {
+            "t": 16.691,
+            "action": "press left"
+          },
+          {
+            "t": 16.866,
+            "action": "press left"
+          },
+          {
+            "t": 16.876,
+            "action": "type"
+          },
+          {
+            "t": 16.91,
+            "action": "press tab"
+          },
+          {
+            "t": 16.929,
+            "action": "type"
+          },
+          {
+            "t": 19.751,
+            "action": "press tab"
+          },
+          {
+            "t": 19.756,
+            "action": "type"
+          },
+          {
+            "t": 19.816,
+            "action": "press return"
+          },
+          {
+            "t": 19.841,
+            "action": "type"
+          },
+          {
+            "t": 19.985,
+            "action": "press tab"
+          },
+          {
+            "t": 24.369,
+            "action": "drag 108 194 724 330"
+          }
+        ],
+        "client_replies": [
+          {
+            "t": 4.71,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 4.715,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 9.762,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 9.812,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 9.814,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 9.817,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 9.874,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 9.937,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 13.481,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 13.484,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 13.487,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 13.575,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 13.577,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 13.579,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 16.691,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 16.865,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 16.875,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 16.91,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 16.929,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 16.934,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 19.755,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 19.805,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 19.84,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 19.984,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 19.986,
+            "ok": false,
+            "via": "none",
+            "error": "stale_target"
+          }
+        ],
+        "observations": [
+          {
+            "poll_start_s": 0.024,
+            "pass": false,
+            "detail": "Numbers: 1 table(s), no matching 4x3 block"
+          }
+        ]
+      },
+      "earlier_attempts": [
+        {
+          "kind": "native-pip",
+          "passed": false,
+          "model": "gpt-6.1-terra",
+          "max_turns": 6,
+          "plans": 6,
+          "threads": 2,
+          "updates": 0,
+          "confirmations": 2,
+          "errors": [],
+          "outcome": "asked",
+          "polls": 115,
+          "initial": {
+            "pass": false,
+            "detail": "Numbers: 1 table(s), no matching 4x3 block"
+          },
+          "readback": {
+            "pass": false,
+            "detail": "Numbers: 1 table(s), no matching 4x3 block"
+          },
+          "first_command_s": 3.657,
+          "task_end_s": 25.193,
+          "final_poll_start_s": 35.424,
+          "final_poll_return_approx_s": 35.717,
+          "pass_seconds": null,
+          "plan_starts_s": [
+            0.026,
+            5.283,
+            8.819,
+            10.804,
+            16.996,
+            22.639
+          ],
+          "guard_rejections": [
+            "press cmd+a"
+          ],
+          "commands": [
+            {
+              "t": 3.657,
+              "action": "click 109 194"
+            },
+            {
+              "t": 3.735,
+              "action": "type",
+              "exact_source_tsv": true
+            },
+            {
+              "t": 7.142,
+              "action": "press backspace"
+            },
+            {
+              "t": 7.241,
+              "action": "type"
+            },
+            {
+              "t": 7.253,
+              "action": "press tab"
+            },
+            {
+              "t": 7.256,
+              "action": "type"
+            },
+            {
+              "t": 7.257,
+              "action": "press tab"
+            },
+            {
+              "t": 7.355,
+              "action": "type"
+            },
+            {
+              "t": 10.478,
+              "action": "click 230 240"
+            },
+            {
+              "t": 10.506,
+              "action": "press return"
+            },
+            {
+              "t": 10.508,
+              "action": "press cmd+a"
+            },
+            {
+              "t": 15.84,
+              "action": "click 230 240"
+            },
+            {
+              "t": 15.856,
+              "action": "press escape"
+            },
+            {
+              "t": 15.859,
+              "action": "press backspace"
+            },
+            {
+              "t": 15.865,
+              "action": "type"
+            },
+            {
+              "t": 15.975,
+              "action": "press tab"
+            },
+            {
+              "t": 16.001,
+              "action": "type"
+            },
+            {
+              "t": 19.045,
+              "action": "click 230 240"
+            },
+            {
+              "t": 19.082,
+              "action": "type"
+            },
+            {
+              "t": 19.085,
+              "action": "press tab"
+            },
+            {
+              "t": 19.087,
+              "action": "type"
+            },
+            {
+              "t": 19.095,
+              "action": "press tab"
+            },
+            {
+              "t": 19.098,
+              "action": "type"
+            },
+            {
+              "t": 24.044,
+              "action": "say"
+            }
+          ],
+          "client_replies": [
+            {
+              "t": 3.728,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 3.738,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 7.24,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 7.253,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 7.255,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 7.257,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 7.354,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 7.357,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 10.499,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 10.508,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 15.856,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 15.859,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 15.865,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 15.975,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 16.0,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 16.085,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 19.081,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 19.084,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 19.086,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 19.094,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 19.097,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 19.104,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 24.045,
+              "ok": true,
+              "via": "noop",
+              "error": null
+            }
+          ],
+          "observations": [
+            {
+              "poll_start_s": 0.022,
+              "pass": false,
+              "detail": "Numbers: 1 table(s), no matching 4x3 block"
+            }
+          ]
+        },
+        {
+          "kind": "native-pip",
+          "passed": false,
+          "model": "gpt-6.1-terra",
+          "max_turns": 6,
+          "plans": 2,
+          "threads": 1,
+          "updates": 0,
+          "confirmations": 2,
+          "errors": [
+            "stopped"
+          ],
+          "outcome": "stopped",
+          "polls": 53,
+          "initial": {
+            "pass": false,
+            "detail": "Numbers: 1 table(s), no matching 4x3 block"
+          },
+          "readback": {
+            "pass": false,
+            "detail": "Numbers: 1 table(s), no matching 4x3 block"
+          },
+          "first_command_s": 3.663,
+          "task_end_s": 6.159,
+          "final_poll_start_s": 16.138,
+          "final_poll_return_approx_s": 16.428,
+          "pass_seconds": null,
+          "plan_starts_s": [
+            0.028,
+            4.721
+          ],
+          "guard_rejections": [
+            "press delete"
+          ],
+          "commands": [
+            {
+              "t": 3.663,
+              "action": "click 108 193"
+            },
+            {
+              "t": 3.742,
+              "action": "type",
+              "exact_source_tsv": true
+            }
+          ],
+          "client_replies": [
+            {
+              "t": 3.74,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            },
+            {
+              "t": 3.745,
+              "ok": true,
+              "via": "pid-events",
+              "error": null
+            }
+          ],
+          "observations": [
+            {
+              "poll_start_s": 0.022,
+              "pass": false,
+              "detail": "Numbers: 1 table(s), no matching 4x3 block"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reminder",
+      "title": "Add a reminder",
+      "instruction": "Add a reminder 'Call the dentist' for tomorrow at 9 AM.",
+      "readback_criterion": "Reminders has an open \"Call the dentist\" due tomorrow at 09:00.",
+      "benchmark": [
+        {
+          "tool": "osd",
+          "pass": true,
+          "seconds": 3.3
+        },
+        {
+          "tool": "skydive",
+          "pass": true,
+          "seconds": 10.4
+        },
+        {
+          "tool": "freefall",
+          "pass": false,
+          "seconds": 180
+        }
+      ],
+      "scope": "single_app",
+      "note": "只检查本次独立空清单。按本地明天 09:00 核验待办与提醒时间，每 5 秒一次。隐藏侧栏。",
+      "local": {
+        "kind": "native",
+        "passed": false,
+        "model": "gpt-6.1-terra",
+        "max_turns": 6,
+        "plans": 2,
+        "threads": 1,
+        "updates": 0,
+        "confirmations": 2,
+        "errors": [
+          "stopped"
+        ],
+        "outcome": "stopped",
+        "polls": 5,
+        "initial": {
+          "pass": false,
+          "detail": "Test list empty"
+        },
+        "readback": {
+          "pass": false,
+          "detail": "Schedule mismatch"
+        },
+        "first_command_s": 3.203,
+        "task_end_s": 6.4,
+        "final_poll_start_s": 20.001,
+        "final_poll_return_approx_s": 20.598,
+        "pass_seconds": null,
+        "plan_starts_s": [
+          0.019,
+          4.429
+        ],
+        "guard_rejections": [],
+        "commands": [
+          {
+            "t": 3.203,
+            "action": "click 450 210"
+          },
+          {
+            "t": 3.243,
+            "action": "press cmd+n"
+          },
+          {
+            "t": 3.398,
+            "action": "type"
+          },
+          {
+            "t": 3.425,
+            "action": "press return"
+          },
+          {
+            "t": 6.281,
+            "action": "click 1240 203"
+          }
+        ],
+        "client_replies": [
+          {
+            "t": 3.242,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 3.383,
+            "ok": true,
+            "via": "pid-events",
+            "error": null
+          },
+          {
+            "t": 3.418,
+            "ok": true,
+            "via": "ax-insert",
+            "error": null
+          },
+          {
+            "t": 3.534,
+            "ok": true,
+            "via": "ax-confirm",
+            "error": null
+          },
+          {
+            "t": 6.398,
+            "ok": false,
+            "via": "ax-press",
+            "error": "ax_press_unconfirmed"
+          }
+        ],
+        "observations": [
+          {
+            "poll_start_s": 0.015,
+            "pass": false,
+            "detail": "Test list empty"
+          },
+          {
+            "poll_start_s": 5.001,
+            "pass": false,
+            "detail": "Schedule mismatch"
+          }
+        ]
+      }
+    }
+  ]
+}

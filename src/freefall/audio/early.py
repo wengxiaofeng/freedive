@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from .stt import STT, voice_stays_local
@@ -91,6 +91,9 @@ class EarlyTranscriber:
     after_min_db: float = SILENCE_DBFS + 3.0  # ... or at most this loud
     noise_db: float = -60.0
     stats: EarlyStats = field(default_factory=EarlyStats)
+    # A local stop-word listener may use the same result before release.
+    # take() still owns the final transcript if the speaker has let go.
+    on_pause: Callable[[str], Awaitable[None]] | None = None
     _heard: bool = False
     _silent: int = 0  # samples of quiet since the last voiced window
     _snap_noise_db: float | None = None  # room level at the last snapshot
@@ -155,10 +158,23 @@ class EarlyTranscriber:
         self._snap_noise_db = self.noise_db
         self._valid = True
         self.stats.started += 1
-        self._task = loop.create_task(self.stt.transcribe(pcm, self.rate))
+        self._task = loop.create_task(self._transcribe(pcm))
         # The incomplete window carried so far is part of the snapshot: from
         # here on, only audio that arrives after it is judged against the run.
         self._rest = b""
+
+    async def _transcribe(self, pcm: bytes) -> str:
+        text = await self.stt.transcribe(pcm, self.rate)
+        # A new word, a dropped recording or take() may have overtaken STT.
+        # Include a partial window: even 10 ms can contain the next word.
+        if (
+            self.on_pause is not None
+            and self._task is asyncio.current_task()
+            and self._valid
+            and (not self._rest or self._level(self._rest) == "quiet")
+        ):
+            await self.on_pause(text)
+        return text
 
     async def take(self) -> str | None:
         """The early transcript when it covers everything that was said, else None.
