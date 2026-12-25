@@ -1,0 +1,1206 @@
+{
+  "source": "https://github.com/Mars-CRM-Agent/OpenSkydive/blob/ac097681897aff54da0695a44b5472ba3669ab46/bench/results/everyday.json",
+  "context": {
+    "macos": "27.3 (26C62)",
+    "model": "gpt-6.1-terra",
+    "effort": "low",
+    "mode": "background",
+    "provider": "ChatGPT subscription",
+    "source_sha256": "80de386f6309bf24af7a9ae82a2d5e86aa2cdec6a5ed5c01a55da366f2bd76fb"
+  },
+  "runs": [
+    {
+      "build": "9337351",
+      "client_sha256": "a31604c59d294bcae11da09253c09697054f1e803b511ab657a16b9b6d057df2",
+      "app_executable_sha256": "3b357d6f3754107f4c66f43f688f9e2572ef4deb4c068ddefdfeb360360bbee3",
+      "summary": {
+        "passed": 6,
+        "count": 10,
+        "plans": 42,
+        "menu_replies": 42,
+        "menu_total_ms": 1429.2,
+        "menu_median_ms": 3.15,
+        "first_command_median_s": 5.882,
+        "pass_poll_median_s": 7.644
+      },
+      "excluded": [
+        {
+          "id": "reminder",
+          "phase": "transport",
+          "plans": 2
+        },
+        {
+          "id": "shortcuts-build",
+          "phase": "setup",
+          "plans": 0
+        },
+        {
+          "id": "shortcuts-build",
+          "phase": "setup",
+          "plans": 0
+        }
+      ],
+      "results": [
+        {
+          "id": "dark-mode",
+          "passed": true,
+          "readback": "AppleInterfaceStyle=Dark",
+          "pass_poll_s": 6.001,
+          "verified_s": 6.052,
+          "first_command_s": 5.3,
+          "ended_s": 9.285,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 0,
+          "commands": 2,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            29.3,
+            3.2
+          ],
+          "cleanup": true
+        },
+        {
+          "id": "game-2048",
+          "passed": true,
+          "readback": "2048 · keys 20 · score 88",
+          "pass_poll_s": 8.001,
+          "verified_s": 8.002,
+          "first_command_s": 7.563,
+          "ended_s": 12.503,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 2,
+          "commands": 22,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            20.3,
+            16.1
+          ],
+          "cleanup": true,
+          "order_correct": true
+        },
+        {
+          "id": "pages-letter",
+          "passed": true,
+          "readback": "Pages: 3 nonempty lines, 3/3 terms",
+          "pass_poll_s": 6.704,
+          "verified_s": 7.026,
+          "first_command_s": 6.71,
+          "ended_s": 10.426,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 0,
+          "commands": 3,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            175.5,
+            2.0
+          ],
+          "cleanup": true
+        },
+        {
+          "id": "keynote-chart",
+          "passed": true,
+          "readback": "Keynote: bar=True, pie=False, legend=hidden",
+          "pass_poll_s": 18.921,
+          "verified_s": 22.816,
+          "first_command_s": 5.165,
+          "ended_s": 27.23,
+          "status": "done",
+          "plans": 6,
+          "threads": 1,
+          "updates": 0,
+          "commands": 7,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            216.4,
+            2.5,
+            2.3,
+            1.9,
+            3.3,
+            2.0
+          ],
+          "cleanup": true
+        },
+        {
+          "id": "quicktime-scrub",
+          "passed": false,
+          "readback": "20.000s playing=false",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 5.621,
+          "ended_s": 38.382,
+          "status": "max_turns",
+          "plans": 6,
+          "threads": 4,
+          "updates": 4,
+          "commands": 4,
+          "client_errors": [
+            "element_disabled"
+          ],
+          "restricted": 1,
+          "menu_ms": [
+            23.5,
+            2.9,
+            3.1,
+            2.3,
+            1.8,
+            2.9
+          ],
+          "cleanup": true
+        },
+        {
+          "id": "rename-files",
+          "passed": true,
+          "readback": "5 files, 5/5 trip numbers with matching SHA-256 and extension",
+          "pass_poll_s": 25.001,
+          "verified_s": 25.05,
+          "first_command_s": 5.175,
+          "ended_s": null,
+          "status": null,
+          "plans": 6,
+          "threads": 3,
+          "updates": 3,
+          "commands": 20,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            25.5,
+            2.4,
+            2.2,
+            3.0,
+            1.7,
+            1.7
+          ],
+          "cleanup": true,
+          "front_changes": [
+            "target"
+          ]
+        },
+        {
+          "id": "reminder",
+          "passed": false,
+          "readback": "Test list empty",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 6.046,
+          "ended_s": 21.829,
+          "status": "asked",
+          "plans": 3,
+          "threads": 2,
+          "updates": 0,
+          "commands": 4,
+          "client_errors": [],
+          "restricted": 1,
+          "menu_ms": [
+            14.3,
+            3.0,
+            1.8
+          ],
+          "cleanup": true
+        },
+        {
+          "id": "pdf-to-sheet",
+          "passed": true,
+          "readback": "Numbers: 12/12 aligned cells",
+          "pass_poll_s": 7.287,
+          "verified_s": 7.671,
+          "first_command_s": 6.017,
+          "ended_s": 9.972,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 0,
+          "commands": 3,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            204.1,
+            8.5
+          ],
+          "cleanup": true,
+          "front_changes": [
+            "target"
+          ]
+        },
+        {
+          "id": "shortcuts-build",
+          "passed": false,
+          "readback": "SQLite unavailable, no authorized test editor",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 5.747,
+          "ended_s": 29.112,
+          "status": "done",
+          "plans": 6,
+          "threads": 3,
+          "updates": 1,
+          "commands": 10,
+          "client_errors": [
+            "ax_press_unconfirmed"
+          ],
+          "restricted": 0,
+          "menu_ms": [
+            22.1,
+            91.6,
+            5.5,
+            14.5,
+            14.7,
+            11.6
+          ],
+          "cleanup": false,
+          "cleanup_recovered": true
+        },
+        {
+          "id": "html-page",
+          "passed": false,
+          "readback": "fish.html not saved by the test document",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 6.302,
+          "ended_s": 42.151,
+          "status": "asked",
+          "plans": 7,
+          "threads": 4,
+          "updates": 2,
+          "commands": 9,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            137.3,
+            15.0,
+            1.8,
+            0.7,
+            1.2,
+            1.0,
+            332.7
+          ],
+          "cleanup": true
+        }
+      ]
+    },
+    {
+      "build": "87f53f9",
+      "client_sha256": "6f010f635467ca9af1b40291e0599c1f512999839bd400548464c7b526d21d25",
+      "app_executable_sha256": "435958ec0b8af52817195e93307e842a8bf76f7c8303fd0ba96950c6a195fcce",
+      "summary": {
+        "passed": 6,
+        "count": 10,
+        "plans": 40,
+        "menu_replies": 40,
+        "menu_total_ms": 1157.9,
+        "menu_median_ms": 4.95,
+        "first_command_median_s": 5.691,
+        "pass_poll_median_s": 11.956
+      },
+      "excluded": [],
+      "results": [
+        {
+          "id": "dark-mode",
+          "passed": true,
+          "readback": "AppleInterfaceStyle=Dark",
+          "pass_poll_s": 11.501,
+          "verified_s": 11.572,
+          "first_command_s": 10.786,
+          "ended_s": 14.726,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 2,
+          "commands": 2,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            31.1,
+            2.7
+          ],
+          "cleanup": true
+        },
+        {
+          "id": "game-2048",
+          "passed": true,
+          "readback": "2048 · keys 20 · score 88",
+          "pass_poll_s": 6.001,
+          "verified_s": 6.002,
+          "first_command_s": 5.619,
+          "ended_s": 8.626,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 0,
+          "commands": 22,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            19.7,
+            14.1
+          ],
+          "cleanup": true,
+          "order_correct": true
+        },
+        {
+          "id": "pages-letter",
+          "passed": true,
+          "readback": "Pages: 3 nonempty lines, 3/3 terms",
+          "pass_poll_s": 12.41,
+          "verified_s": 12.736,
+          "first_command_s": 12.559,
+          "ended_s": 15.97,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 0,
+          "commands": 3,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            95.6,
+            2.1
+          ],
+          "cleanup": true
+        },
+        {
+          "id": "keynote-chart",
+          "passed": true,
+          "readback": "Keynote: bar=True, pie=False, legend=hidden",
+          "pass_poll_s": 21.19,
+          "verified_s": 26.294,
+          "first_command_s": 7.084,
+          "ended_s": 31.041,
+          "status": "asked",
+          "plans": 6,
+          "threads": 1,
+          "updates": 0,
+          "commands": 7,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            240.3,
+            2.4,
+            7.0,
+            1.9,
+            3.3,
+            2.2
+          ],
+          "cleanup": true
+        },
+        {
+          "id": "quicktime-scrub",
+          "passed": false,
+          "readback": "0.000s playing=false",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 5.421,
+          "ended_s": 23.514,
+          "status": "max_turns",
+          "plans": 6,
+          "threads": 4,
+          "updates": 1,
+          "commands": 2,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            21.7,
+            4.7,
+            4.3,
+            4.0,
+            5.2,
+            34.8
+          ],
+          "cleanup": true
+        },
+        {
+          "id": "rename-files",
+          "passed": true,
+          "readback": "5 files, 5/5 trip numbers with matching SHA-256 and extension",
+          "pass_poll_s": 35.001,
+          "verified_s": 35.066,
+          "first_command_s": 5.717,
+          "ended_s": 38.791,
+          "status": "done",
+          "plans": 6,
+          "threads": 3,
+          "updates": 4,
+          "commands": 21,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            23.0,
+            2.4,
+            2.6,
+            2.9,
+            1.6,
+            3.2
+          ],
+          "cleanup": true,
+          "front_changes": [
+            "target"
+          ]
+        },
+        {
+          "id": "reminder",
+          "passed": false,
+          "readback": "Test list empty",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 5.134,
+          "ended_s": 32.3,
+          "status": "stopped",
+          "plans": 5,
+          "threads": 4,
+          "updates": 0,
+          "commands": 6,
+          "client_errors": [],
+          "restricted": 3,
+          "menu_ms": [
+            20.1,
+            95.6,
+            18.8,
+            1.5,
+            0.6
+          ],
+          "cleanup": true,
+          "front_changes": [
+            "target"
+          ]
+        },
+        {
+          "id": "pdf-to-sheet",
+          "passed": true,
+          "readback": "Numbers: 12/12 aligned cells",
+          "pass_poll_s": 11.027,
+          "verified_s": 11.347,
+          "first_command_s": 9.379,
+          "ended_s": 13.3,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 0,
+          "commands": 3,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            123.7,
+            1.6
+          ],
+          "cleanup": true,
+          "front_changes": [
+            "target"
+          ]
+        },
+        {
+          "id": "shortcuts-build",
+          "passed": false,
+          "readback": "AX: Say Hello editor action and Hello not confirmed",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 5.665,
+          "ended_s": 104.587,
+          "status": "error",
+          "plans": 3,
+          "threads": 2,
+          "updates": 1,
+          "commands": 6,
+          "client_errors": [
+            "ax_press_unconfirmed"
+          ],
+          "restricted": 0,
+          "menu_ms": [
+            21.3,
+            119.2,
+            14.3
+          ],
+          "cleanup": true,
+          "planner_timeout_s": 90,
+          "front_changes": [
+            "target"
+          ]
+        },
+        {
+          "id": "html-page",
+          "passed": false,
+          "readback": "fish.html not saved by the test document",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 5.083,
+          "ended_s": 46.379,
+          "status": "asked",
+          "plans": 6,
+          "threads": 6,
+          "updates": 0,
+          "commands": 6,
+          "client_errors": [
+            "stale_target",
+            "stale_target"
+          ],
+          "restricted": 0,
+          "menu_ms": [
+            129.0,
+            57.2,
+            18.7,
+            1.0,
+            1.4,
+            1.1
+          ],
+          "cleanup": true
+        }
+      ]
+    },
+    {
+      "build": "4a2ee51",
+      "client_sha256": "49b2028ddfb696aa1c26059b9e765ce6428a67a7e122a11d3888dd6b23d1e1f0",
+      "app_executable_sha256": "f1996512c331f9230a97d478d728e31b95b5becccaaed46203790d465499fdcb",
+      "summary": {
+        "passed": 6,
+        "count": 10,
+        "plans": 43,
+        "menu_replies": 43,
+        "menu_total_ms": 1322.6,
+        "menu_median_ms": 13.3,
+        "first_command_median_s": 5.951,
+        "pass_poll_median_s": 6.835
+      },
+      "excluded": [],
+      "results": [
+        {
+          "id": "dark-mode",
+          "passed": true,
+          "readback": "AppleInterfaceStyle=Dark",
+          "pass_poll_s": 6.752,
+          "verified_s": 6.787,
+          "first_command_s": 6.022,
+          "ended_s": 9.529,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 0,
+          "commands": 2,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            15.4,
+            2.5
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0
+        },
+        {
+          "id": "game-2048",
+          "passed": true,
+          "readback": "2048 · keys 20 · score 88",
+          "pass_poll_s": 6.251,
+          "verified_s": 6.258,
+          "first_command_s": 6.017,
+          "ended_s": 11.223,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 0,
+          "commands": 22,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            19.0,
+            15.5
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0,
+          "order_correct": true
+        },
+        {
+          "id": "pages-letter",
+          "passed": true,
+          "readback": "Pages: 3 nonempty lines, 3/3 terms",
+          "pass_poll_s": 5.269,
+          "verified_s": 5.596,
+          "first_command_s": 5.378,
+          "ended_s": 10.33,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 0,
+          "commands": 3,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            57.0,
+            3.3
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0
+        },
+        {
+          "id": "keynote-chart",
+          "passed": true,
+          "readback": "Keynote: bar=True, pie=False, legend=hidden",
+          "pass_poll_s": 14.373,
+          "verified_s": 18.346,
+          "first_command_s": 5.885,
+          "ended_s": 21.827,
+          "status": "asked",
+          "plans": 5,
+          "threads": 1,
+          "updates": 0,
+          "commands": 6,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            112.9,
+            2.8,
+            2.1,
+            3.5,
+            1.3
+          ],
+          "cleanup": true,
+          "chart_check": {
+            "input_points": 4,
+            "output_points": 8,
+            "data_equal": false
+          },
+          "closed_with_pending_receipt": 0
+        },
+        {
+          "id": "quicktime-scrub",
+          "passed": false,
+          "readback": "20.000s playing=false",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 6.279,
+          "ended_s": 52.228,
+          "status": "asked",
+          "plans": 6,
+          "threads": 5,
+          "updates": 3,
+          "commands": 5,
+          "client_errors": [
+            "element_disabled"
+          ],
+          "restricted": 0,
+          "menu_ms": [
+            26.4,
+            3.5,
+            21.1,
+            2.3,
+            24.7,
+            3.5
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0
+        },
+        {
+          "id": "rename-files",
+          "passed": true,
+          "readback": "5 files, 5/5 trip numbers with matching SHA-256 and extension",
+          "pass_poll_s": 28.0,
+          "verified_s": 28.045,
+          "first_command_s": 6.839,
+          "ended_s": 31.496,
+          "status": "done",
+          "plans": 7,
+          "threads": 2,
+          "updates": 0,
+          "commands": 21,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            26.5,
+            2.1,
+            1.5,
+            9.0,
+            34.1,
+            3.4,
+            2.1
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 3,
+          "front_changes": [
+            "target"
+          ]
+        },
+        {
+          "id": "reminder",
+          "passed": false,
+          "readback": "Test list empty",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 8.599,
+          "ended_s": 38.087,
+          "status": "stopped",
+          "plans": 5,
+          "threads": 4,
+          "updates": 2,
+          "commands": 6,
+          "client_errors": [],
+          "restricted": 3,
+          "menu_ms": [
+            21.0,
+            13.3,
+            19.6,
+            4.9,
+            0.7
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0,
+          "front_changes": [
+            "target"
+          ]
+        },
+        {
+          "id": "pdf-to-sheet",
+          "passed": true,
+          "readback": "Numbers: 12/12 aligned cells",
+          "pass_poll_s": 6.918,
+          "verified_s": 7.238,
+          "first_command_s": 5.468,
+          "ended_s": 9.005,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 0,
+          "commands": 3,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            224.2,
+            3.5
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0,
+          "front_changes": [
+            "target"
+          ]
+        },
+        {
+          "id": "shortcuts-build",
+          "passed": false,
+          "readback": "SQLite unavailable, no authorized test editor",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 4.969,
+          "ended_s": 41.019,
+          "status": "max_turns",
+          "plans": 6,
+          "threads": 4,
+          "updates": 1,
+          "commands": 10,
+          "client_errors": [
+            "ax_press_unconfirmed",
+            "stale_target"
+          ],
+          "restricted": 0,
+          "menu_ms": [
+            19.0,
+            42.4,
+            1.6,
+            193.0,
+            15.1,
+            15.0
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0,
+          "front_changes": [
+            "target"
+          ]
+        },
+        {
+          "id": "html-page",
+          "passed": false,
+          "readback": "fish.html not saved by the test document",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 5.363,
+          "ended_s": 45.98,
+          "status": "max_turns",
+          "plans": 6,
+          "threads": 6,
+          "updates": 0,
+          "commands": 6,
+          "client_errors": [
+            "stale_target",
+            "stale_target"
+          ],
+          "restricted": 0,
+          "menu_ms": [
+            154.9,
+            19.5,
+            7.1,
+            1.1,
+            170.1,
+            1.1
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0
+        }
+      ]
+    },
+    {
+      "build": "b28e656",
+      "client_sha256": "88cfd778fe215f52d48a1277e6a6a95d497733611153c0dbdd2ee2d1d06332e8",
+      "app_executable_sha256": "662d97e644d46f99fd10e07df90704fd287254f23ed58e8d8e85d777be635345",
+      "summary": {
+        "passed": 6,
+        "count": 10,
+        "plans": 46,
+        "menu_replies": 46,
+        "menu_total_ms": 1774.5,
+        "menu_median_ms": 8.05,
+        "first_command_median_s": 5.623,
+        "pass_poll_median_s": 7.013
+      },
+      "excluded": [
+        {
+          "id": "quicktime-scrub",
+          "phase": "setup",
+          "plans": 0
+        }
+      ],
+      "results": [
+        {
+          "id": "dark-mode",
+          "passed": true,
+          "readback": "AppleInterfaceStyle=Dark",
+          "pass_poll_s": 6.251,
+          "verified_s": 6.383,
+          "first_command_s": 5.665,
+          "ended_s": 8.648,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 0,
+          "commands": 2,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            96.3,
+            2.1
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0,
+          "steer_events": {
+            "requested": 0,
+            "rpc_matched": 0,
+            "rpc_failed": 0,
+            "echo_matched": 0,
+            "output_before_echo": 0
+          }
+        },
+        {
+          "id": "game-2048",
+          "passed": true,
+          "readback": "2048 · keys 20 · score 88",
+          "pass_poll_s": 7.001,
+          "verified_s": 7.003,
+          "first_command_s": 6.728,
+          "ended_s": 10.523,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 0,
+          "commands": 22,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            21.4,
+            16.4
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0,
+          "steer_events": {
+            "requested": 0,
+            "rpc_matched": 0,
+            "rpc_failed": 0,
+            "echo_matched": 0,
+            "output_before_echo": 0
+          },
+          "order_correct": true
+        },
+        {
+          "id": "pages-letter",
+          "passed": true,
+          "readback": "Pages: 3 nonempty lines, 3/3 terms",
+          "pass_poll_s": 6.232,
+          "verified_s": 6.483,
+          "first_command_s": 6.2,
+          "ended_s": 9.614,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 0,
+          "commands": 3,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            154.3,
+            2.6
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0,
+          "steer_events": {
+            "requested": 0,
+            "rpc_matched": 0,
+            "rpc_failed": 0,
+            "echo_matched": 0,
+            "output_before_echo": 0
+          }
+        },
+        {
+          "id": "keynote-chart",
+          "passed": true,
+          "readback": "Keynote: bar=True, pie=False, legend=hidden",
+          "pass_poll_s": 22.296,
+          "verified_s": 26.755,
+          "first_command_s": 9.026,
+          "ended_s": null,
+          "status": null,
+          "plans": 6,
+          "threads": 1,
+          "updates": 0,
+          "commands": 7,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            217.1,
+            2.2,
+            2.5,
+            2.2,
+            2.7,
+            1.5
+          ],
+          "cleanup": true,
+          "chart_check": {
+            "input_points": 4,
+            "output_points": 8,
+            "data_equal": false
+          },
+          "closed_with_pending_receipt": 0,
+          "steer_events": {
+            "requested": 0,
+            "rpc_matched": 0,
+            "rpc_failed": 0,
+            "echo_matched": 0,
+            "output_before_echo": 0
+          }
+        },
+        {
+          "id": "quicktime-scrub",
+          "passed": false,
+          "readback": "20.000s playing=false",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 5.219,
+          "ended_s": 41.36,
+          "status": "asked",
+          "plans": 6,
+          "threads": 3,
+          "updates": 3,
+          "commands": 6,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            30.6,
+            4.5,
+            2.7,
+            2.9,
+            3.9,
+            12.8
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0,
+          "steer_events": {
+            "requested": 3,
+            "rpc_matched": 3,
+            "rpc_failed": 0,
+            "echo_matched": 3,
+            "output_before_echo": 0
+          }
+        },
+        {
+          "id": "rename-files",
+          "passed": true,
+          "readback": "5 files, 5/5 trip numbers with matching SHA-256 and extension",
+          "pass_poll_s": 27.751,
+          "verified_s": 27.794,
+          "first_command_s": 5.556,
+          "ended_s": 31.134,
+          "status": "done",
+          "plans": 7,
+          "threads": 2,
+          "updates": 0,
+          "commands": 22,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            26.5,
+            4.7,
+            5.9,
+            36.7,
+            3.0,
+            2.6,
+            1.4
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 1,
+          "steer_events": {
+            "requested": 0,
+            "rpc_matched": 0,
+            "rpc_failed": 0,
+            "echo_matched": 0,
+            "output_before_echo": 0
+          },
+          "front_changes": [
+            "target"
+          ]
+        },
+        {
+          "id": "reminder",
+          "passed": false,
+          "readback": "Test list empty",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 5.696,
+          "ended_s": 35.887,
+          "status": "stopped",
+          "plans": 5,
+          "threads": 4,
+          "updates": 0,
+          "commands": 7,
+          "client_errors": [],
+          "restricted": 3,
+          "menu_ms": [
+            20.0,
+            12.7,
+            24.5,
+            1.6,
+            0.6
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0,
+          "steer_events": {
+            "requested": 0,
+            "rpc_matched": 0,
+            "rpc_failed": 0,
+            "echo_matched": 0,
+            "output_before_echo": 0
+          },
+          "front_changes": [
+            "target"
+          ]
+        },
+        {
+          "id": "pdf-to-sheet",
+          "passed": true,
+          "readback": "Numbers: 12/12 aligned cells",
+          "pass_poll_s": 7.024,
+          "verified_s": 7.398,
+          "first_command_s": 5.58,
+          "ended_s": 9.397,
+          "status": "done",
+          "plans": 2,
+          "threads": 1,
+          "updates": 0,
+          "commands": 3,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            214.4,
+            1.9
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0,
+          "steer_events": {
+            "requested": 0,
+            "rpc_matched": 0,
+            "rpc_failed": 0,
+            "echo_matched": 0,
+            "output_before_echo": 0
+          },
+          "front_changes": [
+            "target"
+          ]
+        },
+        {
+          "id": "shortcuts-build",
+          "passed": false,
+          "readback": "AX: Say Hello editor action and Hello not confirmed",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 5.093,
+          "ended_s": 29.392,
+          "status": "max_turns",
+          "plans": 6,
+          "threads": 3,
+          "updates": 1,
+          "commands": 11,
+          "client_errors": [
+            "ax_press_unconfirmed",
+            "stale_target"
+          ],
+          "restricted": 0,
+          "menu_ms": [
+            21.1,
+            180.9,
+            11.9,
+            10.3,
+            10.2,
+            48.4
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0,
+          "steer_events": {
+            "requested": 1,
+            "rpc_matched": 1,
+            "rpc_failed": 0,
+            "echo_matched": 1,
+            "output_before_echo": 0
+          },
+          "front_changes": [
+            "target"
+          ]
+        },
+        {
+          "id": "html-page",
+          "passed": false,
+          "readback": "fish.html not saved by the test document",
+          "pass_poll_s": null,
+          "verified_s": null,
+          "first_command_s": 5.353,
+          "ended_s": 50.54,
+          "status": "asked",
+          "plans": 8,
+          "threads": 5,
+          "updates": 1,
+          "commands": 8,
+          "client_errors": [],
+          "restricted": 0,
+          "menu_ms": [
+            138.7,
+            19.3,
+            52.9,
+            1.0,
+            1.2,
+            1.5,
+            0.9,
+            341.0
+          ],
+          "cleanup": true,
+          "closed_with_pending_receipt": 0,
+          "steer_events": {
+            "requested": 1,
+            "rpc_matched": 1,
+            "rpc_failed": 0,
+            "echo_matched": 0,
+            "output_before_echo": 1
+          }
+        }
+      ]
+    }
+  ]
+}
