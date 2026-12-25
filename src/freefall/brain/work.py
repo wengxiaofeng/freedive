@@ -92,6 +92,19 @@ class Progress:
         self.recent.append(dict(turn=turn, seq=frame.seq, action=verb, result=outcome))
         self.recovering = outcome not in ("ack", "simulated")
 
+    def choice_after_typing(self) -> bool:
+        """A possible field selection, never evidence that an edit needs a key."""
+        # A key between typing and clicking may just select a suggestion.
+        # Use acknowledged effects only, without retaining field values.
+        steps = iter(reversed(self.recent))
+        last = next(steps, None)
+        if not last or last["result"] != "ack" or last["action"] not in ("click", "double", "el_press"):
+            return False
+        prior = next(steps, None)
+        if prior and prior["result"] == "ack" and prior["action"] == "press":
+            prior = next(steps, None)
+        return bool(prior and prior["result"] == "ack" and prior["action"] in ("type", "el_type"))
+
     def snapshot(self, task: str) -> dict:
         revisions = task.split("\n" + CORRECTION)
         steps = [s.strip()[:200] for s in _STEPS.split(revisions[-1], maxsplit=7) if s.strip()]

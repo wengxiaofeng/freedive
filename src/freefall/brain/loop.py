@@ -2568,6 +2568,14 @@ class Brain:
                 "When the latest screen shows the requested outcome, reply with done and a short description. "
                 "Do not put done in the same batch as an action or repeat a successful action."
             )
+            if self._check_inline_edit():
+                memory += (
+                    " If the user wants a saved change, choosing a suggestion may leave the enclosing item in "
+                    "edit mode. Check for inline edit controls even when the selected value looks right. "
+                    "If still editing, use the visible Save or Done control, or Return once only when it clearly "
+                    "finishes this local edit. Never risk sending, submitting a form or creating a duplicate. "
+                    "Respect drafts and autosave. Verify the committed item on the next screen before reporting done."
+                )
         parts = dict(
             task=self.task,
             frame=frame,
@@ -3598,6 +3606,18 @@ class Brain:
                 task,
             )
             or (not self._spoke and not self._drew and callable(getattr(self.provider, "read_screen", None)))
+        )
+
+    def _check_inline_edit(self) -> bool:
+        """Prompt the acting planner on the existing observation. Never synthesize input."""
+        if not self.table or not self.progress.choice_after_typing() or self._sent or self._chat_context():
+            return False
+        return any(
+            el.get("role") in {"AXTextField", "AXComboBox", "field", "combobox"}
+            and el.get("enabled") is not False
+            and not is_search_field(el)
+            and not is_message_field(el)
+            for el in self.table.elements.values()
         )
 
     def _planner_checks_goal(self) -> bool:
