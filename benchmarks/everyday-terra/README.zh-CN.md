@@ -2,7 +2,7 @@
 
 2026-12-25 · Apple M4 Pro · 48 GiB · macOS 27.3 · Freefall 后台模式
 
-本文保留首轮成绩。另见[分项开发复测](followup.zh-CN.md)、[每轮查询菜单快捷键版本的 10 题实测](menu-run.zh-CN.md)和[菜单缓存及输入保护改动后的多轮实测](rounds.zh-CN.md)。
+本文保留首轮成绩。最新的[首条指令耗时与会话复用实测](latency.zh-CN.md)列出了各题的完成时间和数据保真检查。另见[分项开发复测](followup.zh-CN.md)、[每轮查询菜单快捷键版本的 10 题实测](menu-run.zh-CN.md)和[菜单缓存及输入保护改动后的多轮实测](rounds.zh-CN.md)。
 
 **9 道使用真实应用的题通过 4 道。** 与原榜旧版 Freefall 在相同题目上的通过数持平。新版多过了 Keynote，少过了 Finder。2048 明显加快，但目前的证据不足以说明单换模型能接近 Skydive 的完成率。
 
