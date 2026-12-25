@@ -79,6 +79,44 @@ def test_missing_action_completion_retires_thread_and_allows_new_plan(monkeypatc
     assert requests(t, "turn/interrupt") == [{"threadId": "T", "turnId": "U"}]
 
 
+@pytest.mark.parametrize("late_turn", ["U", "older"])
+@pytest.mark.parametrize("hard_timeout", [False, True])
+def test_stalled_refusal_cannot_extend_the_action_deadline(monkeypatch, late_turn, hard_timeout):
+    monkeypatch.setattr(chatgpt, "ACTION_COMPLETION_GRACE_S", 2 if hard_timeout else 0.05)
+    stalled = asyncio.Event()
+
+    async def turn(t):
+        send = t.send
+
+        async def block_late_reply(msg):
+            if msg.get("id") == 1001:
+                stalled.set()
+                await asyncio.Event().wait()
+            await send(msg)
+
+        t.send = block_late_reply
+        t.from_codex.put_nowait(tool_request('open "Fixture"'))
+        late = tool_request("click 10 10", turnId=late_turn)
+        late["id"], late["params"]["callId"] = 1001, "late"
+        t.from_codex.put_nowait(late)
+        t.from_codex.put_nowait(note("turn/completed", turn={"id": "U", "status": "completed"}))
+
+    async def consume(provider):
+        planner = provider.for_task()
+        planner.turn_timeout_s = 0.05 if hard_timeout else 2
+        stream = planner.stream(MSGS)
+        async with asyncio.timeout(1):
+            assert (await anext(stream)).strip() == 'open "Fixture"'
+            planner.close_action_batch()
+            with pytest.raises(chatgpt.ProviderError if hard_timeout else StopAsyncIteration):
+                await anext(stream)
+            assert stalled.is_set() and planner._thread is None
+            await planner.aclose()
+
+    _, t = run_memory(turn, consume)
+    assert requests(t, "turn/interrupt") == [{"threadId": "T", "turnId": "U"}]
+
+
 @pytest.mark.parametrize("operation", ["deadline", "cancel", "done"])
 def test_action_grace_preserves_timeout_cancel_and_immediate_done(operation):
     async def turn(t):

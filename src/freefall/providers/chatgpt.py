@@ -47,7 +47,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from glob import glob
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Sequence
+from typing import Any, AsyncIterator, Awaitable, Callable, Sequence
 from uuid import uuid4
 
 from .. import __version__
@@ -854,17 +854,18 @@ class _Turn:
     completion_deadline: float = float("inf")
     stopped: bool = False
 
-    async def read_event(self, deadline: float) -> dict | None:
-        """Bound the whole post-action drain, even when events keep arriving."""
+    async def wait_io(self, deadline: float, operation: Callable[..., Awaitable[Any]], *args: Any) -> Any:
+        """Charge reads and replies (including refusals) to the same deadline."""
         end = min(deadline, self.completion_deadline)
+        timer = asyncio.timeout_at(end)
         try:
             if asyncio.get_running_loop().time() >= end:
                 raise TimeoutError
-            async with asyncio.timeout_at(end):
-                return await self.queue.get()
+            async with timer:
+                return await operation(*args)
         except TimeoutError:
-            if end == deadline:
-                raise  # the normal turn timeout is still a provider error
+            if end == deadline or (not timer.expired() and asyncio.get_running_loop().time() < end):
+                raise  # preserve the normal turn timeout and transport errors
             self.stop()  # no confirmed completion, retire this thread
             return None
 
@@ -1247,7 +1248,7 @@ class ChatGPTProvider:
             if self._closed:
                 return
             self.timing.mark_headers()
-            # A deadline per read, never around the yields below: those would
+            # A deadline per I/O operation, never around the yields below: those would
             # make it cancel the brain's own task. asyncio.timeout, not
             # wait_for: on Python 3.11, wait_for drops a cancel that lands as
             # the message arrives, and the brain then waits forever for a
@@ -1258,12 +1259,12 @@ class ChatGPTProvider:
                     # No completion yet. The normal cleanup interrupts the
                     # remaining chat response and retires the unfinished thread.
                     return
-                msg = await active.read_event(deadline)
+                msg = await active.wait_io(deadline, queue.get)
                 if client.account_changed:
                     raise ProviderError("Codex account changed. Task stopped before further input.")
                 if active.stopped:
                     if msg and "id" in msg:
-                        await self._deny(client, msg)
+                        await active.wait_io(deadline, self._deny, client, msg)
                     return
                 if msg is None:
                     if active.pending:
@@ -1282,12 +1283,12 @@ class ChatGPTProvider:
                 )
                 if event_turn != turn_id:
                     if "id" in msg:
-                        await self._deny(client, msg)
+                        await active.wait_io(deadline, self._deny, client, msg)
                     continue
                 await active.observe(msg)
                 if active.stopped:
                     if "id" in msg:
-                        await self._deny(client, msg)
+                        await active.wait_io(deadline, self._deny, client, msg)
                     return
                 if "id" in msg:  # a request from Codex
                     if (
@@ -1308,7 +1309,9 @@ class ChatGPTProvider:
                             else f"Freefall received {len(lines)} line(s). Each one goes through its safety "
                             "gate; you will see the result in the next screenshot. End your turn now."
                         )
-                        await client.reply(
+                        await active.wait_io(
+                            deadline,
+                            client.reply,
                             msg,
                             {
                                 "success": not active.batch_closed,
@@ -1327,7 +1330,7 @@ class ChatGPTProvider:
                             yield Delta(line + "\n", attempt_len, attempt)
                             attempt_len += len(line) + 1
                         continue
-                    await self._deny(client, msg)
+                    await active.wait_io(deadline, self._deny, client, msg)
                     raise ProviderError(
                         f"Codex asked for {method or 'a tool'}, which Freefall does not allow; the step was stopped"
                     )
