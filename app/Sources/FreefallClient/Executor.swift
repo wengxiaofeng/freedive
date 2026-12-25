@@ -7,7 +7,7 @@ import FreefallCore
 public struct ExecOutcome: Sendable {
     public var ok: Bool
     public var error: String?
-    /// How it was done: "ax-press", "ax-tab", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events",
+    /// How it was done: "ax-press", "ax-open", "ax-tab", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events",
     /// "hid-events", "dry-run", "virtual", "noop".
     public var via: String
     /// Session-clock time when the OS event (or AX call) was issued.
@@ -683,16 +683,25 @@ public final class Executor {
         let app = AXNode.application(pid: pid)
 
         // AX first.
-        switch preferAX ? cmd : .wait(ms: 0) {
-        case .click(_, _, let button, let count) where button == .left && count == 1 && held.isEmpty:
-            if let p = cursor {
-                guard let window = windowUnder(pid, p) else { return fail("no_target_app") }
-                // AX lookups can outlive the window that owned the point.
-                func stillHere() -> Bool { targetPID(at: p) == pid && windowUnder(pid, p) == window }
+        if preferAX, held.isEmpty, PanelDirectory.accepts(cmd), let p = cursor {
+            let window = windowUnder(pid, p)
+            // AX lookups can outlive the window that owned the point.
+            func stillHere() -> Bool { window != nil && targetPID(at: p) == pid && windowUnder(pid, p) == window }
+            if let folder = PanelDirectory.hit(app: app, pid: pid, point: p) {
+                guard stillHere(), mayPress() else { return Self.stale }
+                let t = clock.now()
+                let ok = folder.open { stillHere() && self.mayPress() }
+                return ExecOutcome(ok: ok, error: ok ? nil : "navigation_unverified", via: "ax-open",
+                                   postedAt: t, planned: planned, cursor: p)
+            }
+            if case .click(_, _, .left, 1) = cmd {
+                guard window != nil else { return fail("no_target_app") }
                 if let hit = app.elementOrDeepest(at: p),
                    let out = axClick(hit, pid: pid, planned: planned, cursor: p, stillHere: stillHere) { return out }
                 guard stillHere() else { return Self.stale }
             }
+        }
+        switch preferAX ? cmd : .wait(ms: 0) {
         case .type(let text):
             if let out = axType(text, app: app, planned: planned) { return out }
         case .press(let keys) where Self.isSelectAll(keys, held: planHeld):

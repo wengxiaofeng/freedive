@@ -18,12 +18,21 @@ import pytest
 from PIL import Image
 
 from brain_host import as_brain_host
+from freefall.brain.prompt import system_prompt
 from freefall.config import Config
 from freefall.server import Hub
 from freefall.server.session import HEADER
 from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connection
 
 NOTE = "Keys and typing now go to it"  # the feedback after the open, not the mode hint
+
+
+def test_local_documents_use_the_destination_app():
+    instructions = system_prompt(app_client=True, platform="macos")
+    assert "use its Open dialog" in instructions
+    assert "cannot launch a file path or file:// URL" in instructions
+    assert "select all before typing the full name" in instructions
+    assert "use its Open dialog" not in system_prompt(app_client=False, platform="macos")
 
 
 class Planner:

@@ -131,11 +131,19 @@ public struct AXNode: CustomStringConvertible {
         // A hit on a leaf is final; a hit on a container (window, group) is
         // refined by walking down, because some apps answer coarse hit tests
         // when their window is not on the current Space.
-        let containers: Set<String> = ["AXApplication", "AXWindow", "AXGroup", "AXScrollArea", "AXSplitGroup", "AXLayoutArea"]
-        if let h = hit, !containers.contains(h.role) { return h }
+        if let h = hit, !Self.refinesHit(h.role) { return h }
         let roots = hit.map { $0.role == "AXApplication" ? allWindows : [$0] } ?? allWindows
         return Self.deepestUnique(roots, matches: { $0.pid == owner && $0.frame?.contains(p) == true },
                                   children: { $0.children })
+    }
+
+    /// A confirmation on top of a Save panel can return just the inner sheet.
+    /// Start at that exact sheet, so only its own children can win the hit.
+    static func refinesHit(_ role: String) -> Bool {
+        switch role {
+        case "AXApplication", "AXWindow", "AXSheet", "AXGroup", "AXScrollArea", "AXSplitGroup", "AXLayoutArea": return true
+        default: return false
+        }
     }
 
     /// An AX walk has no z-order guarantee. Never choose a smaller control
