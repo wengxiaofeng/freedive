@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING, Protocol, Sequence
 
 from ..capture.keyframes import layout_changed, significant_change
@@ -74,9 +75,39 @@ class TaskUpdates:
         self.replan = False
         self.revision = 0
         self.pending: asyncio.Task | None = None
-        self.observation: tuple[Frame, ElementTable | None, str | None, float, float] | None = None
+        self._observation: tuple[Frame, ElementTable | None, str | None, float, float] | None = None
+        self._live_table: ElementTable | None = None
         self.next_image = 0.0
         self.image_failures = 0
+
+    @property
+    def observation(self) -> tuple[Frame, ElementTable | None, str | None, float, float] | None:
+        """Recheck a steered table when the first command actually arrives."""
+        if self._observation is None:
+            return None
+        frame, table, app, sent, received = self._observation
+        live = self._live_table
+        b = self.brain
+        if live is not None and table is not None:
+            if b.elements is None or b.elements.latest is not live:
+                table = None
+            elif live.frame_seq != frame.seq:
+                # Only an unchanged report on the very same table can advance
+                # its sequence. Check the pixels between reports too.
+                recent = b.ring.latest(MAX_FRAMES)
+                if (
+                    not recent
+                    or recent[-1].seq != live.frame_seq
+                    or not any(f is frame for f in recent)
+                    or b._frames_held_now()
+                    or not self._identical_since(frame, recent)
+                ):
+                    table = None
+        return frame, table, app, sent, received
+
+    def clear_observation(self) -> None:
+        self._observation = None
+        self._live_table = None
 
     def begin(self) -> None:
         self.active = True
@@ -85,7 +116,7 @@ class TaskUpdates:
         self.batch_closed = False
         self.cancel_drain = None
         self.replan = False
-        self.observation = None
+        self.clear_observation()
 
     async def end(self) -> None:
         self.active = False
@@ -93,7 +124,7 @@ class TaskUpdates:
             self.pending.cancel()
             await asyncio.gather(self.pending, return_exceptions=True)
             self.pending = None
-        self.observation = None
+        self.clear_observation()
 
     def invalidate(self) -> None:
         self.replan = True
@@ -132,7 +163,18 @@ class TaskUpdates:
         # be a duplicate, and a burst may not have reached TaskVision yet.
         recent = b.ring.latest(MAX_FRAMES)
         shown = next((f for f in recent if f.seq == vision.shown), vision.frames[-1])
-        if shown.seq != vision.shown or (b.frame_ready and not b.frame_ready(shown)):
+        if shown.seq != vision.shown or not self._identical_since(shown, recent):
+            return False
+        if b.reads_tables():
+            # Only unchanged AX reports advance the original table in place.
+            table = self._live_table if self._observation else b.table
+            if table is None or table is not b.elements.latest or table.frame_seq != current.seq:
+                return False
+        return True
+
+    def _identical_since(self, shown: Frame, recent: Sequence[Frame]) -> bool:
+        b = self.brain
+        if b.frame_ready and not b.frame_ready(shown):
             return False
         for f in recent:
             if f.seq > shown.seq and (
@@ -140,11 +182,6 @@ class TaskUpdates:
                 or layout_changed(shown, f)
                 or f.meta.get("hold_generation", 0) != shown.meta.get("hold_generation", 0)
             ):
-                return False
-        if b.reads_tables():
-            # Only unchanged AX reports advance the original table in place.
-            table = self.observation[1] if self.observation else b.table
-            if table is None or table is not b.elements.latest or table.frame_seq != current.seq:
                 return False
         return True
 
@@ -156,7 +193,7 @@ class TaskUpdates:
             and self.planner.can_steer
         )
 
-    async def _send(self, text: str, frame: Frame | None = None, table=None, app=None) -> None:
+    async def _send(self, text: str, frame: Frame | None = None, table=None, app=None, *, snapshot=None) -> None:
         b = self.brain
         if frame is None and b._vision.reference is not None:
             # A switch to another app can leave the captured pixels intact.
@@ -186,7 +223,8 @@ class TaskUpdates:
             self.invalidate()
         elif frame:
             b._vision.presented(frame)
-            self.observation = (frame, table, app, sent_at, b.clock.now())
+            self._live_table = table
+            self._observation = (frame, snapshot, app, sent_at, b.clock.now())
 
     async def watch(self, base: Frame) -> None:
         """Send a stable current screen plus any short-lived transitions."""
@@ -241,6 +279,9 @@ class TaskUpdates:
             table = await b.elements.wait_for(seq, f.width, f.height, timeout=0.2) if b.elements else None
             if table is not None and table.frame_seq != seq:
                 table = None  # a different frame's element IDs are never valid targets
+            # ElementStore advances frame_seq in place for identical reports.
+            # Pin the exact sequence before yielding to the app or the model.
+            snapshot = replace(table) if table is not None else None
             ax_changed = table is not None and (previous_table is None or table.elements != previous_table.elements)
             if not layout and not ax_changed:
                 if f.jpeg == base.jpeg:
@@ -344,7 +385,7 @@ class TaskUpdates:
             # while we're still waiting for the planner to acknowledge this one.
             self.revision += 1
             self.next_image = b.clock.now() + MIN_INTERVAL_S
-            self.pending = asyncio.create_task(self._send(text, f, table, app))
+            self.pending = asyncio.create_task(self._send(text, f, table, app, snapshot=snapshot))
             await self.pending
             base, previous_table = f, table
             sent += 1

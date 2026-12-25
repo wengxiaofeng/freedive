@@ -92,6 +92,18 @@ class Progress:
         self.recent.append(dict(turn=turn, seq=frame.seq, action=verb, result=outcome))
         self.recovering = outcome not in ("ack", "simulated")
 
+    def typed_in_control(self, turn: int) -> bool:
+        """A focus and edit in one batch can leave a property editor open."""
+        if len(self.recent) < 2:
+            return False
+        focus, edit = self.recent[-2], self.recent[-1]
+        return (
+            focus["turn"] == edit["turn"] == turn
+            and focus["result"] == edit["result"] == "ack"
+            and focus["action"] in ("click", "double", "el_press", "el_focus")
+            and edit["action"] in ("type", "el_type")
+        )
+
     def choice_after_typing(self) -> bool:
         """A possible field selection, never evidence that an edit needs a key."""
         # A key between typing and clicking may just select a suggestion.

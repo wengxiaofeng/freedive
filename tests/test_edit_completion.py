@@ -9,6 +9,48 @@ from freefall.brain.work import Progress
 from freefall.elements import ElementStore, parse_table
 
 
+def test_edit_after_focus_is_a_one_turn_hint_only():
+    progress = Progress()
+    frame = screen()
+    progress.record(frame, 1, "click", "ack")
+    progress.record(frame, 1, "type", "ack")
+    assert progress.typed_in_control(1)
+    assert not progress.typed_in_control(2)
+    progress.record(frame, 1, "press", "ack")
+    assert not progress.typed_in_control(1)
+    progress.record(frame, 2, "el_focus", "ack")
+    progress.record(frame, 2, "el_type", "refused")
+    assert not progress.typed_in_control(2)
+    progress.record(frame, 2, "el_focus", "ack")
+    progress.record(frame, 3, "el_type", "ack")
+    assert not progress.typed_in_control(3)
+
+
+def test_property_hint_does_not_commit_or_call_another_planner():
+    brain, _, backend = desktop()
+    execute = brain.executor.execute
+
+    async def dispatch(cmd, frame):
+        result = await execute(cmd, frame)
+        if cmd.verb == "type":
+            push(brain, screen("blue"))
+        return result
+
+    brain.executor.execute = dispatch
+
+    async def turn(t):
+        if len(requests(t, "turn/start")) == 1:
+            reply(t, 'click 20 30\ntype "East"')
+        else:
+            reply(t, 'done "updated"', "U2")
+
+    result, t = codex_task(brain, "Change the region to East", turn)
+    assert result.status == "done"
+    prompts = [p["input"][-1]["text"] for p in requests(t, "turn/start")]
+    assert ["inline property" in text for text in prompts] == [False, True]
+    assert not any(e.kind == "key_down" and e.key == "return" for e in backend.posted)
+
+
 def fields(seq, **attrs):
     field = dict(n=1, role="AXTextField", title="Location", x=30, y=55, w=110, h=24)
     return dict(table=f"tab{seq}", frame_seq=seq, frame=[320, 200], elements=[field | attrs])

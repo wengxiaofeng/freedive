@@ -2587,6 +2587,12 @@ class Brain:
                     "finishes this local edit. Never risk sending, submitting a form or creating a duplicate. "
                     "Respect drafts and autosave. Verify the committed item on the next screen before reporting done."
                 )
+            elif self.progress.typed_in_control(turn - 1) and not self._sent and not self._chat_context():
+                memory += (
+                    " If you edited an inline property, check that the item now shows the saved value. "
+                    "If still editing, finish with a safe visible control. Respect drafts and autosave. "
+                    "Never submit or send just to verify."
+                )
         parts = dict(
             task=self.task,
             frame=frame,
@@ -2815,12 +2821,12 @@ class Brain:
                 if self.killswitch.stopped or self.interrupted.is_set():
                     stopped = True
                     break
-                if updates and updates.observation:
+                if updates and (observed_view := updates.observation) is not None:
                     # No line has been parsed or queued before a visual steer.
                     # All consumers (parser, gate, wire mapping, clocks) must
                     # use the same frame and element IDs as the planner.
-                    frame, table, self._plan_app, request_t, updated_at = updates.observation
-                    updates.observation = None
+                    frame, table, self._plan_app, request_t, updated_at = observed_view
+                    updates.clear_observation()
                     self._bind_table(table, frame.seq)
                     table = self.table
                     obs_t = min(request_t, max(frame.t, frame.meta.get("verified_t", frame.t)))
