@@ -88,7 +88,7 @@ public final class Executor {
     }
     /// OS events actually posted (not planned), for proofs and tests.
     public private(set) var postedCount = 0
-    /// Element focused by the last background click, used by `type`.
+    /// A security hint only. Previously focused fields are never fallback destinations.
     var lastFocused: AXNode?
     private var finderRename: FinderRename?
     /// Only the next command can use a verified background Cmd+A.
@@ -833,9 +833,10 @@ public final class Executor {
                 guard n.frame == frame, stillHere(), mayPress() else { return Self.stale }
                 let t = clock.now()
                 guard n.set(kAXFocusedAttribute, kCFBooleanTrue) else { return nil }
+                guard Self.hasFocus(n, pid: pid), stillHere(), mayPress() else { return Self.stale }
                 lastFocused = n
                 var obs = n.summary
-                obs["focused"] = String(AXNode.application(pid: n.pid).focused.map { CFEqual($0.element, n.element) } ?? false)
+                obs["focused"] = "true"
                 return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: obs, planned: planned, cursor: cursor)
             }
             if n.actions.contains(kAXPressAction),
@@ -989,41 +990,57 @@ public final class Executor {
 
     /// Insert text into the focused text element of the app.
     func axType(_ text: String, app: AXNode, planned: [OSEvent]) -> ExecOutcome? {
-        let candidates = [app.focused, lastFocused].compactMap { $0 }.filter { $0.isText && $0.pid == app.pid }
-        guard let node = candidates.first else { return nil }
-        return axType(text, field: AXTextField(node), planned: planned)
+        guard let node = app.focused, node.isText, node.pid == app.pid else {
+            return lastFocused == nil ? nil : Self.stale
+        }
+        let pid = app.pid
+        return axType(text, field: AXTextField(node), planned: planned, stillFocused: { Self.hasFocus(node, pid: pid) })
     }
 
-    func axType(_ text: String, field: AXTextField, planned: [OSEvent]) -> ExecOutcome? {
+    private static func hasFocus(_ node: AXNode, pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        let reader = AXAttributeReader(pid: pid, purpose: .inputValidation)
+        guard node.pid == pid, let focus = reader.read(app, [kAXFocusedUIElementAttribute]) else { return false }
+        return CFEqual(focus[0], node.element)
+    }
+
+    func axType(_ text: String, field: AXTextField, planned: [OSEvent],
+                stillFocused: () -> Bool = { true }) -> ExecOutcome? {
         guard !text.isEmpty else { return nil }
         let before = field.isSecure ? "" : (field.readValue() ?? "")
         let t = clock.now()
         // 1) Replace the selection (inserts at the caret, like typing).
-        if field.isSettable(kAXSelectedTextAttribute), currentInput(), field.set(kAXSelectedTextAttribute, text) {
-            if field.isSecure {
-                return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: field.summary(), planned: planned)
-            }
-            if let after = waitForAXInsert(text, before: before, field: field, requireCountIncrease: false) {
-                var obs = field.summary()
-                obs["value"] = after
-                return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: obs, planned: planned)
+        if field.isSettable(kAXSelectedTextAttribute) {
+            guard stillFocused(), currentInput() else { return Self.stale }
+            if field.set(kAXSelectedTextAttribute, text) {
+                if field.isSecure {
+                    return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: field.summary(), planned: planned)
+                }
+                if let after = waitForAXInsert(text, before: before, field: field, requireCountIncrease: false) {
+                    var obs = field.summary()
+                    obs["value"] = after
+                    return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: obs, planned: planned)
+                }
             }
         }
         // 2) Set the whole value. Empty Chromium/Electron `contenteditable`
         // fields report `"\n"` as their empty-block sentinel; drop it so we do
         // not prepend a stray leading newline/space before the dictated text.
         let nextValue = (before == "\n" || before == "\r\n") && !text.hasPrefix("\n") ? text : before + text
-        if field.isSettable(kAXValueAttribute), currentInput(), field.set(kAXValueAttribute, nextValue) {
-            if field.isSecure {
-                return ExecOutcome(ok: true, via: "ax-value", postedAt: clock.now(), observed: field.summary(), planned: planned)
-            }
-            if let after = waitForAXInsert(text, before: before, field: field, requireCountIncrease: true) {
-                var obs = field.summary()
-                obs["value"] = after
-                return ExecOutcome(ok: true, via: "ax-value", postedAt: clock.now(), observed: obs, planned: planned)
+        if field.isSettable(kAXValueAttribute) {
+            guard stillFocused(), currentInput() else { return Self.stale }
+            if field.set(kAXValueAttribute, nextValue) {
+                if field.isSecure {
+                    return ExecOutcome(ok: true, via: "ax-value", postedAt: clock.now(), observed: field.summary(), planned: planned)
+                }
+                if let after = waitForAXInsert(text, before: before, field: field, requireCountIncrease: true) {
+                    var obs = field.summary()
+                    obs["value"] = after
+                    return ExecOutcome(ok: true, via: "ax-value", postedAt: clock.now(), observed: obs, planned: planned)
+                }
             }
         }
-        return nil
+        return stillFocused() && currentInput() ? nil : Self.stale
     }
 
     /// Return confirms and Escape cancels the focused element when it supports it.
@@ -1312,16 +1329,21 @@ public final class Executor {
             return fail("target_changed")
         }
         routeKeys(to: pid)
-        let app = AXNode.application(pid: pid)
         let t = clock.now()
 
+        var focusUnconfirmed = false
         func focus() -> Bool {
             guard currentInput(), node.set(kAXFocusedAttribute, kCFBooleanTrue) else { return false }
+            guard Self.hasFocus(node, pid: pid), currentInput() else {
+                focusUnconfirmed = true
+                return false
+            }
             lastFocused = node
             return true
         }
         // The pixel path at the element's centre, for elements without the AX action.
         func atCenter(_ c: Command) -> ExecOutcome {
+            if focusUnconfirmed { return Self.stale }
             if axOnly { return Self.axFocusFailed }
             guard let p = center, let m = mapping, let shot = m.toShot(Double(p.x), Double(p.y)) else {
                 return fail("no_frame_mapping")
@@ -1352,10 +1374,12 @@ public final class Executor {
                 if out.ok { out.cursor = center }
                 return out
             }
+            guard node.isText, let process = ProcessIdentity.of(pid) else { return Self.stale }
             var out = typeIntoElement(text, pid: pid, mapping: mapping, focus: focus, axOnly: axOnly,
+                                      stillFocused: { ProcessIdentity.of(pid) == process && Self.hasFocus(node, pid: pid) },
                                       axInsert: {
                                           self.typeTextEdit(text, pid: pid, requested: node)
-                                              ?? self.axType(text, app: app, planned: [])
+                                              ?? self.axType(text, field: AXTextField(node), planned: [])
                                       },
                                       clickCenter: { atCenter(.click(x: 0, y: 0, button: .left, count: 1)) })
             if out.ok { out.cursor = center }
@@ -1444,14 +1468,15 @@ public final class Executor {
     /// target forward, so the fallback runs only while the target is
     /// frontmost: if it is not, the element's centre is clicked (the pixel
     /// path, with its window checks) and the target must then be frontmost,
-    /// otherwise nothing is typed (`off_target_element`). Background mode
-    /// posts keys to the target's pid, so it needs no such check.
+    /// otherwise nothing is typed (`off_target_element`). Both modes recheck
+    /// the exact requested field, including immediately before fallback keys.
     /// `axOnly`: no click at the centre; a field that refuses AX focus, or a
     /// drive-mode target that is not frontmost, refuses with `ax_focus_failed`.
     static let axFocusFailed = ExecOutcome(ok: false, error: "ax_focus_failed", via: "none",
                                            observed: ["detail": "the field refused AX focus; nothing was clicked or typed"])
 
     func typeIntoElement(_ text: String, pid: pid_t, mapping: Mapping?, focus: () -> Bool, axOnly: Bool = false,
+                         stillFocused: @escaping () -> Bool = { true },
                          axInsert: () -> ExecOutcome?, clickCenter: () -> ExecOutcome) -> ExecOutcome {
         var clicked = false
         if !focus() {
@@ -1461,6 +1486,11 @@ public final class Executor {
             guard c.ok else { return c }
             clicked = true
         }
+        // Bind nested writes and event fallbacks to the original field, even
+        // if a second document in the same application takes keyboard focus.
+        let previous = currentInput
+        currentInput = { previous() && stillFocused() && previous() }
+        defer { currentInput = previous }
         guard currentInput() else { return Self.stale }
         if let out = axInsert() { return out }
         if mode == .drive && frontmostPID() != pid {
@@ -1523,6 +1553,7 @@ public final class Executor {
     /// (for `computer.input.nack.released`).
     @discardableResult
     public func releaseAll() -> [String] {
+        lastFocused = nil
         finderRename = nil
         selectedAll = nil
         let names = held.names

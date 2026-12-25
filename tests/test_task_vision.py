@@ -97,6 +97,64 @@ def test_recorder_keeps_transient_evidence_even_after_the_capture_ring_wraps():
     assert seen == [[base.seq], [base.seq + 1, brain.ring.newest().seq]]
 
 
+@pytest.mark.parametrize("length", [14, 35], ids=["sampling", "eviction-and-sampling"])
+def test_one_frame_change_survives_near_duplicate_noise(length):
+    brain, _, _, _ = make([])
+    v = brain._vision
+    initial = push(brain, screen("white"))
+    v.add(initial)
+    v.presented(initial)
+    for seq in range(initial.seq + 1, initial.seq + length):
+        color = "purple" if seq == 7 else ("white" if seq % 2 == 0 else "whitesmoke")
+        v.add(push(brain, screen(color)))
+    latest = brain.ring.newest()
+    _, images = brain.visual_context(latest)
+    assert [f.seq for f in images] == [7, latest.seq]
+    assert images[-1] is latest and len(v.frames) <= vision.MAX_FRAMES
+    assert v._quiet <= {f.seq for f in v.frames}
+    v.clear()
+    assert not v._quiet
+
+
+def test_repeated_blink_reuses_classification_but_new_window_still_matters(monkeypatch):
+    brain, _, _, _ = make([])
+    v = brain._vision
+    first = push(brain, screen("white", windows=1))
+    v.add(first)
+    v.presented(first)
+    comparisons = []
+    original = vision.significant_change
+
+    def compare(a, b, *args, **kwargs):
+        comparisons.append((a.seq, b.seq))
+        return original(a, b, *args, **kwargs)
+
+    monkeypatch.setattr(vision, "significant_change", compare)
+    for i in range(32):
+        v.add(push(brain, screen("whitesmoke" if i % 2 == 0 else "white", windows=2 if i == 6 else 1)))
+    latest = brain.ring.newest()
+    assert [f.seq for f in brain.visual_context(latest)[1]] == [first.seq + 7, latest.seq]
+    assert len(comparisons) < 10
+
+
+def test_slow_drift_and_explicit_recall_survive_noise_filtering():
+    brain, _, _, _ = make([])
+    v = brain._vision
+    first = push(brain, screen("white"))
+    v.add(first)
+    v.presented(first)
+    # Adjacent samples stay below the change threshold. A long fade does not.
+    for level in range(250, 209, -5):
+        v.add(push(brain, screen((level,) * 3)))
+    latest = push(brain, screen("white"))
+    v.add(latest)
+    assert len(brain.visual_context(latest)[1]) >= 2
+    v.requested = first.seq + 1
+    _, images = brain.visual_context(latest, recall=True)
+    assert first.seq + 1 in {f.seq for f in images}
+    assert len(images) <= vision.MAX_HISTORY_IMAGES + 1
+
+
 def test_reference_and_review_share_bounded_frames_and_safe_action_names(monkeypatch):
     brain, _, _, _ = make([])
     v = brain._vision

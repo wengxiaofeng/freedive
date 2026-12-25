@@ -55,8 +55,8 @@ def test_arrow_receipts_do_not_drop_the_first_moves_or_count_a_rejection():
     assert "left right " * 8 + "left right" in text
 
 
-def _changing(script, *, extra=2):
-    b, *_ = _live(script, max_turns=2, background=True, progress_turns=extra)
+def _changing(script, *, extra=2, turns=2):
+    b, *_ = _live(script, max_turns=turns, background=True, progress_turns=extra)
     _screen_moves_after_each_action(b)
     execute = b.executor.execute
 
@@ -74,6 +74,29 @@ def test_progress_can_earn_one_turn_at_a_time_and_still_stops():
     result = asyncio.run(b.run("adjust each setting"))
     assert (result.status, result.turns) == ("max_turns", 4)
     assert b.cfg.max_turns == 2
+
+
+@pytest.mark.parametrize(
+    "extra,repeat,expected",
+    [(1, False, 4), (0, False, 3), (1, True, 3)],
+)
+def test_prior_progress_can_leave_room_for_a_fresh_observation(extra, repeat, expected):
+    # The third plan is interrupted without completing a step. It must never
+    # grant credit of its own or replay the commands from the previous plans.
+    b = _changing(["click 10 10\n", f"click {10 if repeat else 30} 10\n", 'done "checked"\n'], turns=3, extra=extra)
+    original = b._turn
+
+    async def interrupted(turn):
+        if turn == 3:
+            b.interrupt("needs_replan")
+            return 0, True
+        return await original(turn)
+
+    b._turn = interrupted
+    result = asyncio.run(b.run("adjust both controls"))
+    assert result.turns == expected
+    assert b.cfg.max_turns == 3
+    assert b._earned_turns == expected - 3
 
 
 @pytest.mark.parametrize("same,limit", [(True, 2), (False, 0)])

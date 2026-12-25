@@ -3383,8 +3383,10 @@ class Brain:
         context = hash((self.task, self.progress.generation))
         action = hash(tuple(self._turn_actions))
         self._last_progress = self._turn_no, context, action
+        # Leave room for a fresh observation if a window change cuts the last
+        # batch short. Earn it from completed steps, never from an interrupt.
         if (
-            self._turn_no == self._turn_limit
+            0 <= self._turn_limit - self._turn_no <= 1
             and prior is not None
             and 0 < self._turn_no - prior[0] <= 2
             and prior[1] == context

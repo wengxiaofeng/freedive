@@ -159,7 +159,7 @@ struct NumbersInput {
         guard let process = ProcessIdentity.of(pid) else { return .unavailable }
         let app = AXUIElementCreateApplication(pid)
         func sample() -> Focus {
-            let reader = AXAttributeReader(pid: pid)
+            let reader = AXAttributeReader(pid: pid, purpose: .inputValidation)
             let result = Probe(app: app, read: reader.read).check()
             guard reader.inTime, ProcessIdentity.of(pid) == process else { return .unavailable }
             return result
@@ -171,7 +171,7 @@ struct NumbersInput {
         case .grid(let window, let grid):
             return .grid(process, current: { sample() == initial }, restore: { allowed in
                 InputFocusRecovery.restore(process: process, window: window, control: grid, allowed: allowed) {
-                    let reader = AXAttributeReader(pid: pid)
+                    let reader = AXAttributeReader(pid: pid, purpose: .inputValidation)
                     guard let role = reader.read(grid, [kAXRoleAttribute])?.first as? String,
                           role == "AXScrollArea" || role == "AXTable" else { return false }
                     return Probe(app: app, read: reader.read).canvas(grid, role: role, in: window) == grid

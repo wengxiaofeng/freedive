@@ -36,7 +36,7 @@ final class FinderRename {
     // selection in one request. Never ask an unverified field for its value.
     private func bound(selected: Bool = false, focus: AXNode? = nil, requireFocusedWindow: Bool = false,
                        using reader: AXAttributeReader? = nil) -> Bool {
-        let reader = reader ?? AXAttributeReader(pid: process.pid)
+        let reader = reader ?? AXAttributeReader(pid: process.pid, purpose: .inputValidation)
         var keys = [kAXMainWindowAttribute]
         if focus != nil { keys.append(kAXFocusedUIElementAttribute) }
         else if requireFocusedWindow { keys.append(kAXFocusedWindowAttribute) }
@@ -117,7 +117,7 @@ final class FinderRename {
     }
 
     private func active(_ node: AXNode) -> Bool {
-        let reader = AXAttributeReader(pid: process.pid)
+        let reader = AXAttributeReader(pid: process.pid, purpose: .inputValidation)
         return !CFEqual(node.element, label.element) && Self.isEditor(node.element, read: reader.read) &&
             bound(selected: true, focus: node, using: reader)
     }
@@ -143,7 +143,7 @@ final class FinderRename {
             }
             guard InputFocusRecovery.restore(process: process, window: window.element, control: node.element,
                                              allowed: permitted, stillValid: {
-                let reader = AXAttributeReader(pid: process.pid)
+                let reader = AXAttributeReader(pid: process.pid, purpose: .inputValidation)
                 return bound(selected: true, using: reader) && Self.isEditor(node.element, read: reader.read)
             }) else { return false }
             return permitted() && active(node)

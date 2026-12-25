@@ -266,7 +266,9 @@ def test_after_two_updates_next_change_starts_a_fresh_turn(monkeypatch):
 
     result, t = run_memory(turn, consume, update)
     assert result.summary == "latest" and result.turns == 2
-    assert len(requests(t, "turn/steer")) == 2
+    first, second = requests(t, "turn/steer")
+    assert "keeps changing" not in first["input"][-1]["text"]
+    assert "keeps changing" in second["input"][-1]["text"]
     assert requests(t, "turn/start")[-1]["input"][0]["url"] == final.data_url()
 
 

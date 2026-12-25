@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from PIL import Image
 
 from ..capture.gate import downscale, encode_jpeg
-from ..capture.keyframes import mapping_changed, significant_change
+from ..capture.keyframes import layout_changed, mapping_changed, significant_change
 from ..capture.targets import TargetArea
 from ..types import Frame
 
@@ -59,6 +59,7 @@ class TaskVision:
     def __init__(self, brain: Brain):
         self.brain = brain
         self.frames: list[Frame] = []
+        self._quiet: set[int] = set()
         self.seen = self.shown = -1
         self.current: Frame | None = None  # actual observation, including duplicate heartbeats
         self.first: int | None = None
@@ -70,12 +71,25 @@ class TaskVision:
         self.first = None
         self.current = None
         self.frames.clear()
+        self._quiet.clear()
         self.actions.clear()
         self.reference = self.requested = None
 
     def _usable(self, frame: Frame) -> bool:
         b = self.brain
         return not (b.frames_held and b.frames_held()) and (b.frame_ready is None or b.frame_ready(frame))
+
+    def _near_duplicate(self, frame: Frame) -> bool:
+        # Compare the previous view to its last distinct predecessor, so slow
+        # changes accumulate. A recurring blink can reuse the earlier verdict.
+        for old in reversed(self.frames[:-1]):
+            if old.seq not in self._quiet:
+                return self._usable(old) and not significant_change(
+                    old, frame, self.brain.cfg.replan_min_area, on_invalid=True
+                )
+            if old.jpeg == frame.jpeg and not layout_changed(old, frame) and self._usable(old):
+                return True
+        return False
 
     def add(self, frame: Frame) -> None:
         if frame.seq <= self.seen:
@@ -92,6 +106,11 @@ class TaskVision:
                 return
         if len(frame.jpeg) > MAX_BYTES:
             return
+        # Classify at most one transition per arrival, before sampling or eviction.
+        if len(self.frames) > 1:
+            prior = self.frames[-1]
+            if prior.seq not in (self.reference, self.shown, self.requested) and self._near_duplicate(prior):
+                self._quiet.add(prior.seq)
         if self.first is None:
             self.first = frame.seq
         self.frames.append(frame)
@@ -99,8 +118,12 @@ class TaskVision:
         # Keep the frame visible at speech onset and the last planned view
         # through a burst of changes. A hard byte cap still wins.
         while len(self.frames) > MAX_FRAMES or size > MAX_BYTES:
-            victim = next((f for f in self.frames[:-1] if f.seq not in (self.reference, self.shown)), self.frames[0])
+            choices = [f for f in self.frames[:-1] if f.seq not in (self.reference, self.shown, self.requested)]
+            victim = min(
+                choices, key=lambda f: f.seq not in self._quiet or f.seq in self.actions, default=self.frames[0]
+            )
             self.frames.remove(victim)
+            self._quiet.discard(victim.seq)
             self.actions.pop(victim.seq, None)
             size -= len(victim.jpeg)
 
@@ -182,7 +205,10 @@ class TaskVision:
                 for f in past
                 if (recall or (f.seq > self.shown and not mapping_changed(f, frame))) and f.seq not in priority_ids
             ]
-            picked = priority + _sample(candidates, MAX_HISTORY_IMAGES - len(priority))
+            slots = MAX_HISTORY_IMAGES - len(priority)
+            if len(candidates) > slots:
+                candidates = [f for f in candidates if f.seq not in self._quiet or f.seq in self.actions]
+            picked = priority + _sample(candidates, slots)
             images = []
             next_frame = frame
             for old in sorted(picked, key=lambda f: f.seq, reverse=True):
