@@ -6,15 +6,29 @@ import pytest
 from brain_host import as_brain_host
 from test_brain import make
 from test_chatgpt_provider import MSGS, note, requests, run_memory, tool_request
-from test_codex_feedback import push, reply, screen
+from test_codex_feedback import echo, push, reply, screen
+from test_server import client, until
+from test_visual_trigger import WINDOW, watch
 
+from freefall.brain import updates
 from freefall.providers import chatgpt
 
 
-@pytest.mark.parametrize("action", ['press cmd+s "Save"', 'open "Fixture"'])
-def test_action_awaits_completion_while_dispatching_and_blocks_old_commands(monkeypatch, action):
+@pytest.mark.parametrize(
+    "action,verb",
+    [
+        ('press cmd+s "Save"', "press"),
+        ('open "Fixture"', "open"),
+        (watch(), "watch_until"),
+        (watch("notify"), "watch_notify"),
+    ],
+)
+def test_action_awaits_completion_while_dispatching_and_blocks_old_commands(monkeypatch, action, verb):
     as_brain_host(monkeypatch, "macos")
-    brain, _, _, _ = make([], platform="macos", app_client=True, menu_shortcuts=True, verify_done=False)
+    watching = verb.startswith("watch_")
+    brain, _, _, _ = make(
+        [], platform="macos", app_client=True, menu_shortcuts=not watching, visual_trigger=watching, verify_done=False
+    )
     push(brain, screen())
     newer = screen("blue")
     started = asyncio.Event()
@@ -47,12 +61,65 @@ def test_action_awaits_completion_while_dispatching_and_blocks_old_commands(monk
 
     result, t = run_memory(turn, consume)
     assert result.summary == "checked" and result.turns == 2
-    assert [c for c in calls if c != "done"] == [action.split()[0]]
+    assert [c for c in calls if c != "done"] == [verb]
     assert next(m for m in t.sent if m.get("id") == 1001)["result"]["success"] is False
     turns = requests(t, "turn/start")
     assert [turn["threadId"] for turn in turns] == ["T", "T"]
     assert turns[-1]["input"][-2]["url"] == newer.data_url()
     assert not requests(t, "turn/interrupt")
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_image_update_preserves_the_clients_watch_capability(monkeypatch, enabled):
+    monkeypatch.setattr(updates, "SETTLE_S", 0.005)
+    brain, _, _, _ = make([], visual_trigger=enabled, verify_done=False)
+    push(brain, screen())
+    newer = screen("blue")
+
+    async def turn(t):
+        if len(requests(t, "turn/start")) == 1:
+            push(brain, newer)
+        else:
+            reply(t, 'done "checked"', "U2")
+
+    async def update(t, msg):
+        await echo(t, msg)
+        reply(t, watch("notify"))
+
+    async def consume(provider):
+        brain.provider = provider
+        async with asyncio.timeout(3):
+            return await brain.run("Notify me when the color appears")
+
+    result, t = run_memory(turn, consume, update)
+    assert len(requests(t, "turn/steer")) == 1
+    assert result.summary == "checked"
+    expected = [watch("notify")] if enabled else []
+    assert [a.command for a in result.timings] == [*expected, 'done "checked"']
+
+
+def test_correction_revokes_a_client_watch_after_codex_completes(monkeypatch):
+    as_brain_host(monkeypatch, "macos")
+
+    async def turn(t):
+        reply(t, watch())
+
+    async def consume(provider):
+        async with asyncio.timeout(4), client("background", **WINDOW) as (ws, s):
+            brain = s.brain(planning=True, model=provider)
+            task = asyncio.create_task(brain.run("Pause when the color appears"))
+            (cmd,) = (await until(ws, "computer.commands"))["cmds"]
+            while brain.provider._active is not None:
+                await asyncio.sleep(0)
+            assert brain.provider._thread is not None and cmd["cmd_id"] in s.pending
+            assert brain.steer("Leave playback alone")
+            await until(ws, "watch.cancel", cmd_id=cmd["cmd_id"])
+            result = await task
+            assert result.status == "stopped" and not s.acted and not s.pending
+
+    _, t = run_memory(turn, consume)
+    assert len(requests(t, "turn/start")) == 1
+    assert not requests(t, "turn/steer")
 
 
 def test_missing_action_completion_retires_thread_and_allows_new_plan(monkeypatch):

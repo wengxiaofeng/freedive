@@ -284,12 +284,23 @@ class WireSink(Executor):
     async def _trigger_receipt(self, item, frame, timeout_ms):
         """Cancel a local watch even when the model has already finished its stream."""
         s, key = self.s, item["cmd_id"]
-        pending = asyncio.create_task(s.request(key, "computer.commands", timeout_ms / 1000 + 2, cmds=[item]))
+
+        def revoked():
+            return self.stopping() or s.frame_hold(frame) is not None or self.time_left() <= 0
+
+        async def submit():
+            # A stop, correction or hold can land between scheduling and sending.
+            if revoked():
+                return None
+            s.sent_cmd_id = key
+            return await s.request(key, "computer.commands", timeout_ms / 1000 + 2, cmds=[item])
+
+        pending = asyncio.create_task(submit())
         reply = None
         try:
             while not pending.done():
                 await asyncio.wait({pending}, timeout=0.05)
-                if self.stopping() or s.frame_hold(frame) is not None or self.time_left() <= 0:
+                if revoked():
                     return None
             reply = pending.result()
             return reply
@@ -297,8 +308,9 @@ class WireSink(Executor):
             if reply is None:
                 pending.cancel()
                 await asyncio.gather(pending, return_exceptions=True)
-                with suppress(Exception):
-                    await s.emit("watch.cancel", cmd_id=key)
+                if s.sent_cmd_id == key:
+                    with suppress(Exception):
+                        await s.emit("watch.cancel", cmd_id=key)
 
     async def execute(self, cmd, frame):
         s = self.s
@@ -396,12 +408,14 @@ class WireSink(Executor):
                 return ExecResult(cmd, error="watch_timeout")
             spec["timeout_ms"] = duration
             item["line"] = "watch_until " + json.dumps(spec, separators=(",", ":"))
-        s.sent_cmd_id = s.cmd_id
         self._mutation_id = s.cmd_id if cmd.verb in MUTATING else None
         try:
             if trigger:
                 reply = await self._trigger_receipt(item, frame, duration)
+                if s.sent_cmd_id != item["cmd_id"]:
+                    return ExecResult(cmd, error=STOPPED_BEFORE_SEND)
             else:
+                s.sent_cmd_id = s.cmd_id
                 reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
         finally:
             self._mutation_id = None

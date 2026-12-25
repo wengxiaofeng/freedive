@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -11,6 +12,7 @@ from test_server import ack, client, frame, send, until
 from freefall.brain import updates
 from freefall.commands import MUTATING, Command, LineParser, Rejected, parse_line
 from freefall.providers.fake import FakeProvider
+from freefall.server.dispatch import WireSink
 from freefall.visual_trigger import parse_trigger
 
 WINDOW = dict(platform="macos", target_app="Fixture", capture="app", capabilities=["watch.color"])
@@ -217,12 +219,13 @@ def test_generic_success_or_wrong_watch_proof_cannot_confirm(monkeypatch, action
 
 
 @pytest.mark.parametrize("reason", ["stop", "correct"])
-def test_inflight_watch_receives_cancellation(monkeypatch, reason):
+@pytest.mark.parametrize("action", ["pause", "notify"])
+def test_inflight_watch_receives_cancellation(monkeypatch, reason, action):
     as_brain_host(monkeypatch, "macos")
 
     async def run():
         async with client("background", **WINDOW) as (ws, s):
-            brain, planner, task = start(s, watch())
+            brain, planner, task = start(s, watch(action))
             (cmd,) = (await until(ws, "computer.commands"))["cmds"]
             if reason == "stop":
                 task.cancel()
@@ -239,3 +242,29 @@ def test_inflight_watch_receives_cancellation(monkeypatch, reason):
             planner.steer.assert_not_awaited()
 
     asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("reason", ["stop", "hold", "deadline"])
+def test_watch_revoked_before_request_task_runs_sends_nothing(reason):
+    async def run():
+        session = SimpleNamespace(
+            clock=Mock(), sent_cmd_id=None, request=AsyncMock(), emit=AsyncMock(), frame_hold=Mock(return_value=None)
+        )
+        sink = WireSink(session)
+        sink.time_left = lambda: 5
+
+        def revoke():
+            if reason == "hold":
+                session.frame_hold.return_value = "held"
+            elif reason == "deadline":
+                sink.time_left = lambda: 0
+            else:
+                sink.stopping = lambda: True
+
+        asyncio.get_running_loop().call_soon(revoke)
+        assert await sink._trigger_receipt({"cmd_id": "watch"}, object(), 5000) is None
+        session.request.assert_not_awaited()
+        session.emit.assert_not_awaited()
+        assert session.sent_cmd_id is None
+
+    asyncio.run(run())

@@ -2624,15 +2624,20 @@ class Brain:
             elements=len(table) if table else 0,
         )
 
-        parser = LineParser(
-            width=frame.width,
-            height=frame.height,
-            space=self.space,
-            elements=table or None,
-            allow_recall=True,
-            visual_trigger=self.cfg.visual_trigger,
-            menu_shortcuts=self.cfg.menu_shortcuts,
-        )
+        def parser_for_view() -> LineParser:
+            # An accepted image update changes the frame and element IDs.
+            # Keep the same client capabilities on every observation.
+            return LineParser(
+                width=frame.width,
+                height=frame.height,
+                space=self.space,
+                elements=table or None,
+                allow_recall=True,
+                visual_trigger=self.cfg.visual_trigger,
+                menu_shortcuts=self.cfg.menu_shortcuts,
+            )
+
+        parser = parser_for_view()
         queue: asyncio.Queue = asyncio.Queue()
         n_cmds = 0
         watchers: list[asyncio.Task] = []
@@ -2729,14 +2734,6 @@ class Brain:
                     continue
                 n_cmds += 1
                 self._turn_commands = n_cmds  # a line went to the dispatcher: this turn is never planned again
-                if p.verb in ("watch_until", "watch_notify"):
-                    # The client owns the condition until its single receipt.
-                    # Motion is expected. A correction or Stop can still revoke the command.
-                    done_queued = True
-                    if replan_task:
-                        replan_task.cancel()
-                    if updates:
-                        updates.planner.finish_commands()
                 if p.verb == "recall":
                     # A local read ends the turn. Never send it to the desktop
                     # or run commands inferred before the requested image.
@@ -2761,11 +2758,18 @@ class Brain:
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
                 assessments.append(assessment)
                 queue.put_nowait((p, t, assessment, plan))
-                if (self.cfg.menu_shortcuts and p.verb == "open") or (
-                    "shortcut_title" in p.args and not p.args.get("ax_selection")
+                watching = p.verb in ("watch_until", "watch_notify")
+                if watching and replan_task:
+                    # The client owns the condition until its single receipt.
+                    # Motion is expected. A correction or Stop can still revoke the command.
+                    replan_task.cancel()
+                if (
+                    watching
+                    or (self.cfg.menu_shortcuts and p.verb == "open")
+                    or ("shortcut_title" in p.args and not p.args.get("ax_selection"))
                 ):
-                    # The rest of the stream assumed a menu action had its
-                    # intended effect. Even an ACK only proves key delivery.
+                    # Never act on predictions made before this observation.
+                    # In particular, a shortcut ACK only proves key delivery.
                     done_queued = True
                     if updates:
                         # Another observation is needed. Close the old batch
@@ -2801,14 +2805,7 @@ class Brain:
                     self._bind_table(table, frame.seq)
                     table = self.table
                     obs_t = min(request_t, max(frame.t, frame.meta.get("verified_t", frame.t)))
-                    parser = LineParser(
-                        width=frame.width,
-                        height=frame.height,
-                        space=self.space,
-                        elements=table or None,
-                        allow_recall=True,
-                        menu_shortcuts=self.cfg.menu_shortcuts,
-                    )
+                    parser = parser_for_view()
                 if updates and (self._frames_held_now() or (self.frame_ready and not self.frame_ready(frame))):
                     updates.invalidate()
                     stopped = True
