@@ -203,6 +203,45 @@ and a fresh post-action frame to judge completion. A `done` emitted alongside
 an action cannot confirm its effect. The next planning turn can use the
 updated screen without repeating the action.
 
+For automatic history selection the brain keeps up to 20 masked frames
+within 4 MiB per task. It favors distinct views over near duplicates at
+eviction. After reserving explicit references, it prefers views that differ
+most from the current frame and those already selected. Up to four historical
+previews precede the current frame in time order. Only the current frame
+supplies action coordinates and element IDs.
+
+## Local color conditions on macOS
+
+During a regular planning task, a Mac client advertising `watch.color` can
+receive a single `watch_until` line alone in `computer.commands`. This requires
+a verified local brain, Background mode, app capture with a bound target,
+password manager masking and Live off. The planner supplies a condition,
+never executable code. The user-facing `/watch` flow below stays read-only.
+
+```text
+watch_until {"condition":{"type":"color_ratio","color":"#0066FF","min_ratio":0.6,"region":[0.1,0.1,0.8,0.8]},"start_action":"play","on_match":"pause","timeout_ms":30000}
+```
+
+Limit the line to 1024 printable ASCII bytes. Reject unknown and duplicate
+fields. Use `#RRGGBB`, a `min_ratio` from 0.01 to 1 and optional integer
+`tolerance` from 0 to 60 (default 20, hue degrees for chromatic colors).
+The optional normalized `[x,y,width,height]` must fit inside the shared
+image and defaults to the whole image. Integer `timeout_ms` ranges from
+500 to 60000, capped by the remaining task deadline.
+
+For observation use `on_match: "notify"` with `start_action: "none"`
+(the default). Only user-authorized media tasks may use `on_match: "pause"`
+and optionally `start_action: "play"`. Check the initial frame before playing.
+Media control requires Accessibility and may require Automation permission.
+Sample only masked frames of the bound process and window. Skip composite
+frames without extending the deadline. Cancel on loss of target or change
+of mapping. A `watch.cancel` event revokes only the matching `cmd_id`.
+
+Wait for one command result without replanning on motion. Require `ok: true`
+and `observed.watch` equal to `matched` for notification or `paused` for a
+verified pause. Expiry returns `watch_timeout`. Cancellation and expiry do
+not reverse playback that already started.
+
 ## Read-only screen checks
 
 A request beginning with `/watch`, `/观察` or `持续观察` starts a one-shot

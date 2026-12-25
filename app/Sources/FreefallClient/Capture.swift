@@ -27,6 +27,12 @@ public struct CapturedFrame: Sendable {
     public var captured: Double?
     /// Local motion guard only. Never included in FrameMeta or the JPEG.
     var changes: FrameChanges?
+    /// Window identity from the same lookup as the private mask. Local only.
+    var windowIDs: [CGWindowID] = []
+
+    var soleWindow: CGWindowID? {
+        windows == 1 && windowIDs.count == 1 ? windowIDs.first : nil
+    }
 
     public var mapping: Mapping { Mapping(shotW: width, shotH: height, display: display) }
     public var meta: FrameMeta {
@@ -366,7 +372,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     /// The bound app's on-screen normal windows (Quartz points). Replaceable in tests.
-    var appWindows: (pid_t) -> [(x: Double, y: Double, w: Double, h: Double)] = { ScreenCapturer.windowBounds(pid: $0) }
+    typealias AppWindow = (id: CGWindowID, bounds: (x: Double, y: Double, w: Double, h: Double))
+    var appWindows: (pid_t) -> [AppWindow] = { ScreenCapturer.windowList(pid: $0) }
     /// Every connected display. Replaceable in tests.
     var displays: () -> [DisplayGeometry] = { Displays.all() }
     /// The display a move is waiting for; every frame is dropped meanwhile.
@@ -409,7 +416,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Returns true while a move is in progress. Runs on the capture queue.
     func followDisplay(_ id: ProcessIdentity) -> Bool {
         guard !ratePending else { return false }
-        guard let dest = Self.movedDisplay(from: fullDisplay.id, displays: displays(), windows: appWindows(id.pid)) else {
+        guard let dest = Self.movedDisplay(from: fullDisplay.id, displays: displays(), windows: appWindows(id.pid).map(\.bounds)) else {
             movingTo = nil  // back on (or partly on) the capture display, or hidden: no move
             applySamplingRate()
             return false
@@ -827,6 +834,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         guard !stopped else { return }
         let jpeg: Data?
         var windows: Int?
+        var windowIDs: [CGWindowID] = []
         if options.guardsFrames {
             // Private mode: only while the bound process instance is
             // alive, and only the pixels inside its own window rectangles,
@@ -834,7 +842,9 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             guard let id = bound, boundAlive(id), let fields = maskFields(.app(id.pid)) else { return }
             let image = Self.redacted(CIImage(cvPixelBuffer: pb), fields: fields + hiddenWindows(), width: width, height: height,
                                       area: area)
-            guard let out = Self.maskedJPEG(image, windows: appWindows(id.pid),
+            let targets = appWindows(id.pid)
+            windowIDs = targets.map(\.id)
+            guard let out = Self.maskedJPEG(image, windows: targets.map(\.bounds),
                                             width: width, height: height, area: area, quality: options.jpegQuality, context: ci)
             else { return }
             windows = out.windows
@@ -848,7 +858,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             jpeg = Self.jpeg(image, quality: options.jpegQuality, context: ci)
         }
         guard let jpeg, !stopped else { return }
-        send(jpeg, width: width, height: height, changed: changed, area: area, windows: windows, captured: captured)
+        send(jpeg, width: width, height: height, changed: changed, area: area, windows: windows, captured: captured, windowIDs: windowIDs)
     }
 
     /// True while the bound process still runs under its pid. Once it exits
@@ -863,13 +873,18 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// On-screen normal windows of one process, Quartz global points.
     static func windowBounds(pid: pid_t) -> [(x: Double, y: Double, w: Double, h: Double)] {
+        windowList(pid: pid).map(\.bounds)
+    }
+
+    static func windowList(pid: pid_t) -> [AppWindow] {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return []
         }
         return info.compactMap { w in
             guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
+                  let number = w[kCGWindowNumber as String] as? CGWindowID,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
-            return (Double(b["X"] ?? 0), Double(b["Y"] ?? 0), Double(b["Width"] ?? 0), Double(b["Height"] ?? 0))
+            return (number, (Double(b["X"] ?? 0), Double(b["Y"] ?? 0), Double(b["Width"] ?? 0), Double(b["Height"] ?? 0)))
         }
     }
 
@@ -911,7 +926,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         return out
     }
 
-    func send(_ jpeg: Data, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry, windows: Int?, captured: Double? = nil) {
+    func send(_ jpeg: Data, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry, windows: Int?,
+              captured: Double? = nil, windowIDs: [CGWindowID] = []) {
         if let after = postOpenFrameAfter, let captured, captured >= after { postOpenFrameAfter = nil }
         seq &+= 1
         let ts = clock.now()
@@ -920,7 +936,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         framesSent += 1
         onFrame(CapturedFrame(jpeg: jpeg, seq: seq, ts: ts, width: width, height: height, display: area, changedRect: changed,
                               cropped: area != fullDisplay, windows: windows, captured: captured,
-                              changes: changed?.isEmpty == false ? gate.changes : nil))
+                              changes: changed?.isEmpty == false ? gate.changes : nil, windowIDs: windowIDs))
     }
 
     static func jpeg(_ pb: CVPixelBuffer, quality: Double, context: CIContext) -> Data? {

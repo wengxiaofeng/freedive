@@ -44,6 +44,7 @@ from . import draw
 from .act.keys import MODIFIERS, normalize_key, parse_combo
 from .open_links import link_error
 from .typed_text import remember as remember_typed
+from .visual_trigger import parse_trigger
 
 # Every drawing verb (draw.py); the `ink ` prefix takes any of them.
 INK_VERBS = draw.DRAW_VERBS
@@ -88,7 +89,7 @@ VERB_ALIASES = {
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "copy"} | ELEMENT_VERBS
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "copy", "watch_until"} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Mouse drawing in one turn, enforced by the brain where lines run (not only
 # said in the prompt): at most this many strokes (a `drag` line, or a `hold
@@ -673,6 +674,7 @@ class LineParser:
     space: str = PIXELS
     elements: Any = None  # the element table shown to the model this turn
     allow_recall: bool = False  # planner-only read, never accepted by direct action clients
+    visual_trigger: bool = False
     menu_shortcuts: bool = False  # planner-only constraint, separate from the wire key line
 
     def __post_init__(self) -> None:
@@ -720,6 +722,15 @@ class LineParser:
             if not rest or re.fullmatch(r"[A-Za-z0-9_-]+", rest) and rest.lower() not in VERBS:
                 return []
             line = rest
+        if re.match(r"^watch_until\b", line.strip(), re.I):
+            index = self.count
+            self.count += 1
+            spec = parse_trigger(line.strip()) if self.visual_trigger and index == 0 else None
+            if spec is None:
+                return [Rejected(line, "watch_until needs an enabled client and a single valid condition alone", index)]
+            # Observation alone must not count as successful input.
+            verb = "watch_until" if spec["on_match"] == "pause" else "watch_notify"
+            return [Command(verb, spec, line.strip(), index)]
         if self.allow_recall and re.match(r"^recall\b", line.strip(), re.I):
             match = re.fullmatch(r"recall\s+(\d{1,20})", line.strip(), re.I)
             index = self.count

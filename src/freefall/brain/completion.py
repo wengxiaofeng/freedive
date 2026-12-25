@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterator
 
 from ..capture.targets import TargetArea
@@ -56,6 +57,9 @@ def _action_key(cmd: Command) -> int:
         return hash((cmd.verb, identity, a.get("text")))
     if cmd.verb == "press":
         return hash(("press", tuple(a["keys"])))
+    if cmd.verb in ("watch_until", "watch_notify"):
+        # Field order, whitespace and waiting longer do not change the target.
+        return hash((cmd.verb, json.dumps(a["condition"], sort_keys=True), a.get("start_action", "none")))
     return hash((cmd.verb, tuple(sorted((k, v) for k, v in a.items() if not k.startswith("_")))))
 
 

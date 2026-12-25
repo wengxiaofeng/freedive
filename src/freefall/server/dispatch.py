@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import json
 import math
 import os
 import uuid
@@ -30,6 +31,7 @@ from ..commands import (
 )
 from ..elements import _clean_text
 from ..platforms import resolve_platform
+from ..visual_trigger import parse_trigger
 from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
 from ..tasks.routines import Recording
@@ -262,6 +264,7 @@ class WireSink(Executor):
         # last await before a line is posted.
         self.stopping = lambda: False
         self.releasing = lambda: False
+        self.time_left = lambda: 0.0
 
     @property
     def waiting_for_input_ack(self) -> bool:
@@ -277,6 +280,25 @@ class WireSink(Executor):
             yield
         finally:
             self.navigation = None
+
+    async def _trigger_receipt(self, item, frame, timeout_ms):
+        """Cancel a local watch even when the model has already finished its stream."""
+        s, key = self.s, item["cmd_id"]
+        pending = asyncio.create_task(s.request(key, "computer.commands", timeout_ms / 1000 + 2, cmds=[item]))
+        reply = None
+        try:
+            while not pending.done():
+                await asyncio.wait({pending}, timeout=0.05)
+                if self.stopping() or s.frame_hold(frame) is not None or self.time_left() <= 0:
+                    return None
+            reply = pending.result()
+            return reply
+        finally:
+            if reply is None:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+                with suppress(Exception):
+                    await s.emit("watch.cancel", cmd_id=key)
 
     async def execute(self, cmd, frame):
         s = self.s
@@ -357,10 +379,30 @@ class WireSink(Executor):
                 item["tab_query_id"] = operation.query_id
             operation.cmd_id = s.cmd_id
             operation.sent_seq = s.ring.seq
+        trigger = cmd.verb in {"watch_until", "watch_notify"}
+        if trigger:
+            spec = parse_trigger(cmd.raw)
+            if (
+                not s.supports_trigger()
+                or operation is not None
+                or self.held.keys
+                or self.held.button
+                or not spec
+                or (spec["on_match"] == "pause") != (cmd.verb == "watch_until")
+            ):
+                return ExecResult(cmd, error="watch_unavailable")
+            duration = min(spec["timeout_ms"], int(self.time_left() * 1000))
+            if duration < 500:
+                return ExecResult(cmd, error="watch_timeout")
+            spec["timeout_ms"] = duration
+            item["line"] = "watch_until " + json.dumps(spec, separators=(",", ":"))
         s.sent_cmd_id = s.cmd_id
         self._mutation_id = s.cmd_id if cmd.verb in MUTATING else None
         try:
-            reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
+            if trigger:
+                reply = await self._trigger_receipt(item, frame, duration)
+            else:
+                reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
         finally:
             self._mutation_id = None
         if reply is None:
@@ -382,6 +424,11 @@ class WireSink(Executor):
             return ExecResult(cmd, error=error or "refused by the app")
         elif isinstance(operation, BrowserRun) and not operation.acknowledge(reply):
             return ExecResult(cmd, error="browser_unverified")
+        if trigger:
+            observed = reply.get("observed")
+            expected = "paused" if cmd.verb == "watch_until" else "matched"
+            if not isinstance(observed, dict) or observed.get("watch") != expected:
+                return ExecResult(cmd, error="watch_unverified")
         if cmd.verb in MUTATING:
             acked = s.clock.now()
             s.acted.append((acked, cmd.verb, cmd.raw))
@@ -419,6 +466,7 @@ class WireSink(Executor):
 OPEN_KINDS = frozenset({"app", "folder", "url", "draft"})
 
 RECOVERY_HINTS = {
+    "watch_unavailable": "This window does not support a local trigger. Do not repeat the watch. Check the latest view.",
     "shortcut_unavailable": "The intended shortcut could not be verified in this window. No keys were sent. "
     "Do not repeat it or try different keys. Use a visible control in the current window instead.",
     "no_target_app": 'no app is receiving input yet. Write open "App name" for the app you need, or click '
@@ -543,6 +591,7 @@ class SessionBrain(Brain):
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
+            self.executor.time_left = lambda: self._run_deadline - self.clock.now()
 
     def _may_have_sent(self, cmd, error):
         """A line the Windows app refused for another window in front, after

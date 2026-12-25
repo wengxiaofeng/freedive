@@ -1340,6 +1340,16 @@ class Session:
             and resolve_platform(self.platform) == "macos"
         )
 
+    def supports_trigger(self):
+        return (
+            not self.local
+            and self.mode == "background"
+            and self.capture_mode == "app"
+            and bool(self.target_app)
+            and "watch.color" in self.capabilities
+            and resolve_platform(self.platform) == "macos"
+        )
+
     def brain_config(self):
         cfg = self.cfg
         return BrainConfig(
@@ -1358,6 +1368,7 @@ class Session:
             platform=self.platform,
             app_client=not self.local,
             menu_shortcuts=self.checks_menu_shortcuts(self.mode),
+            visual_trigger=self.supports_trigger(),
             element_commands=bool(self.target_app and ("ax.elements" in self.capabilities or self.elements.received)),
             background=self.mode == "background",
             private_drive=self.mode == "drive" and self.capture_mode == "app" and bool(self.target_app),

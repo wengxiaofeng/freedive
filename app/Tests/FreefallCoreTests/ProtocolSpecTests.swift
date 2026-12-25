@@ -42,6 +42,7 @@ import Testing
         "SessionCreated": { _ = try JSONDecoder().decode(SessionCreated.self, from: $0) },
         "LabelUpdated": { _ = try JSONDecoder().decode(LabelUpdated.self, from: $0) },
         "CommandsEvent": { _ = try JSONDecoder().decode(CommandsEvent.self, from: $0) },
+        "WatchCancel": { _ = try JSONDecoder().decode(WatchCancel.self, from: $0) },
         "WireCommand": { _ = try JSONDecoder().decode(WireCommand.self, from: $0) },
         "SafetyEvent": { _ = try JSONDecoder().decode(SafetyEvent.self, from: $0) },
         "ConfirmRequest": { _ = try JSONDecoder().decode(ConfirmRequest.self, from: $0) },

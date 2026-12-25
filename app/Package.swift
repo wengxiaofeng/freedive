@@ -73,7 +73,14 @@ let package = Package(
             swiftSettings: v5,
             linkerSettings: [.linkedFramework("Carbon"), .linkedFramework("Security")]
         ),
-        .executableTarget(name: "freefall-client", dependencies: ["FreefallCore", "FreefallClient"], swiftSettings: v5),
+        .executableTarget(
+            name: "freefall-client", dependencies: ["FreefallCore", "FreefallClient"], swiftSettings: v5,
+            linkerSettings: [.unsafeFlags([
+                "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist",
+                "-Xlinker", URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                    .appendingPathComponent("Resources/Client-Info.plist").path
+            ])]
+        ),
         .executableTarget(name: "FixtureApp", swiftSettings: v5),
         .testTarget(name: "FreefallAppTests", dependencies: ["FreefallApp"], swiftSettings: testSwift, linkerSettings: testLink),
         .testTarget(name: "FreefallCoreTests", dependencies: ["FreefallCore"], swiftSettings: testSwift, linkerSettings: testLink),

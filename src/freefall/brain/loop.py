@@ -82,6 +82,7 @@ from ..telemetry import Telemetry
 from ..typed_text import remember as remember_typed
 from ..typed_text import scrub as scrub_typed
 from ..types import Frame
+from ..visual_trigger import HINT as VISUAL_TRIGGER_HINT
 from ..platforms import resolve_platform
 from . import observation
 from .completion import CompletionReview
@@ -302,6 +303,7 @@ class BrainConfig:
     # The Freefall app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
     menu_shortcuts: bool = False  # macOS app can verify localized AX menu bindings
+    visual_trigger: bool = False
     # Background mode: input goes to one app's pid, so global shortcuts
     # (Spotlight, Start, the app switcher) never reach the system. They are
     # refused here with feedback, and the rest of that turn is skipped: its
@@ -321,7 +323,7 @@ class BrainConfig:
 
     def planner_prompt(self, space: str, *, pointer: bool, elements: bool) -> str:
         """Static instructions only. Safe to prepare before a request."""
-        return system_prompt(
+        prompt = system_prompt(
             space,
             pointer=pointer and not self.guide,
             elements=elements,
@@ -333,6 +335,7 @@ class BrainConfig:
             draw=self.draw,
             draw_visible=self.draw_visible,
         )
+        return prompt + VISUAL_TRIGGER_HINT if self.visual_trigger else prompt
 
 
 # macOS chords loginwindow handles even when posted to one app's process
@@ -2159,6 +2162,10 @@ class Brain:
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
         if res.error is None:
+            if cmd.verb == "watch_until":
+                self.feedback.append("Local color condition matched. Playback is verified paused. Do not play again.")
+            elif cmd.verb == "watch_notify":
+                self.feedback.append("Local color condition matched. No input was performed.")
             if cmd.verb in MUTATING:
                 self._ran_action = True
                 if not self.cfg.dry_run:
@@ -2623,6 +2630,7 @@ class Brain:
             space=self.space,
             elements=table or None,
             allow_recall=True,
+            visual_trigger=self.cfg.visual_trigger,
             menu_shortcuts=self.cfg.menu_shortcuts,
         )
         queue: asyncio.Queue = asyncio.Queue()
@@ -2721,6 +2729,14 @@ class Brain:
                     continue
                 n_cmds += 1
                 self._turn_commands = n_cmds  # a line went to the dispatcher: this turn is never planned again
+                if p.verb in ("watch_until", "watch_notify"):
+                    # The client owns the condition until its single receipt.
+                    # Motion is expected. A correction or Stop can still revoke the command.
+                    done_queued = True
+                    if replan_task:
+                        replan_task.cancel()
+                    if updates:
+                        updates.planner.finish_commands()
                 if p.verb == "recall":
                     # A local read ends the turn. Never send it to the desktop
                     # or run commands inferred before the requested image.
@@ -3852,6 +3868,7 @@ class Brain:
     async def _run(self, task: str) -> RunResult:
         self.task = task
         start = self.clock.now()
+        self._run_deadline = start + self.cfg.max_seconds
         if self.tasks.active() is None:
             if self.note_task_id is None:
                 self.tasks.add(task, activate=True)

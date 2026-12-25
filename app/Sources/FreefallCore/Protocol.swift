@@ -30,6 +30,7 @@ public enum EventType {
     public static let liveTranscript = "live.transcript"
     public static let liveActivity = "live.activity"
     public static let axQuery = "ax.query"
+    public static let watchCancel = "watch.cancel"
     public static let sessionCreated = "session.created"
     public static let labelUpdated = "computer.label.updated"
     public static let commands = "computer.commands"
@@ -647,6 +648,10 @@ public struct LabelUpdated: Codable, Equatable, Sendable {
         self.detail = detail
     }
     public var known: AgentLabel { AgentLabel(rawValue: label) ?? .working }
+}
+
+public struct WatchCancel: Codable, Equatable, Sendable {
+    public var cmd_id: String
 }
 
 public struct WireCommand: Codable, Equatable, Sendable {

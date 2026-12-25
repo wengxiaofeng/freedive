@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "ax.tab", "ax.tab.open", "ax.shortcut", "ax.shortcuts", "browser.navigate", "live", "voice.out", "draw", "draw.visible", "routines", "watch.review"],
+  "x-capabilities": ["ax.query", "ax.elements", "ax.tab", "ax.tab.open", "ax.shortcut", "ax.shortcuts", "browser.navigate", "live", "voice.out", "draw", "draw.visible", "routines", "watch.review", "watch.color"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "secure_field", "ax_press_unconfirmed", "ax_tab_unsupported", "browser_unavailable", "browser_unverified"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "ax-tab", "workspace", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -76,7 +76,7 @@
           "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event", "routines.set",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
           "computer.safety.finished", "confirm.request", "ink.draw", "say", "task.updated", "clock.report", "error",
-          "live.state", "live.transcript", "live.activity", "ax.query"
+          "live.state", "live.transcript", "live.activity", "ax.query", "watch.cancel"
         ]},
         "id": {"type": "string", "minLength": 1, "maxLength": 128},
         "session": {"type": ["string", "null"], "maxLength": 128},
@@ -114,6 +114,7 @@
         {"if": {"properties": {"type": {"const": "live.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveState"}}}},
         {"if": {"properties": {"type": {"const": "live.transcript"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveTranscript"}}}},
         {"if": {"properties": {"type": {"const": "live.activity"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveActivity"}}}},
+        {"if": {"properties": {"type": {"const": "watch.cancel"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/WatchCancel"}}}},
         {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}}
       ]
     },
@@ -482,6 +483,13 @@
         "detail": {"type": "string"}
       },
       "examples": [{"label": "Listening"}]
+    },
+    "WatchCancel": {
+      "x-events": ["watch.cancel"], "x-direction": "brain-to-client", "x-swift": "WatchCancel",
+      "description": "Revoke only the matching local visual trigger. Only sent to watch.color clients.",
+      "type": "object", "required": ["cmd_id"], "additionalProperties": false,
+      "properties": {"cmd_id": {"type": "string", "minLength": 1}},
+      "examples": [{"cmd_id": "0007"}]
     },
     "Commands": {
       "x-events": ["computer.commands"], "x-direction": "brain-to-client", "x-swift": "CommandsEvent",

@@ -36,7 +36,7 @@ import Testing
         c.display = Self.first
         c.fullDisplay = Self.first
         c.secureFields = { _ in .mask([]) }
-        c.appWindows = { _ in box.windows }
+        c.appWindows = { _ in box.windows.enumerated().map { (UInt32($0.offset + 1), $0.element) } }
         c.displays = { [Self.first, Self.second] }
         c.onError = { box.errors.append($0) }
         c.retarget = { dest, id, done in

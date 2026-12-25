@@ -161,9 +161,9 @@ make_app "FixtureApp" FixtureApp Resources/FixtureApp-Info.plist Resources/Fixtu
 # Headless client next to the apps, same signature.
 cp "$BIN/freefall-client" "$STAGE/freefall-client"
 if [ -n "$SIGN_ID" ]; then
-  sign --force --options runtime "$TIMESTAMP" --sign "$SIGN_ID" "$STAGE/freefall-client"
+  sign --force --options runtime "$TIMESTAMP" --entitlements Resources/Client.entitlements --sign "$SIGN_ID" "$STAGE/freefall-client"
 else
-  codesign --force --options runtime --sign - "$STAGE/freefall-client"
+  codesign --force --options runtime --entitlements Resources/Client.entitlements --sign - "$STAGE/freefall-client"
 fi
 codesign --verify --strict "$STAGE/freefall-client"
 plutil -lint "$STAGE/Freefall.app/Contents/Info.plist" "$STAGE/FixtureApp.app/Contents/Info.plist" >/dev/null

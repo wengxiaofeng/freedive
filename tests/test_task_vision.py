@@ -116,6 +116,35 @@ def test_one_frame_change_survives_near_duplicate_noise(length):
     assert not v._quiet
 
 
+@pytest.mark.parametrize("length", [10, 38], ids=["sampling", "eviction-and-sampling"])
+def test_distinct_flash_wins_over_recurring_large_changes(length):
+    brain, _, _, _ = make([])
+    v = brain._vision
+    initial = push(brain, screen("black"))
+    v.add(initial)
+    v.presented(initial)
+    for i in range(length):
+        color = "#505050" if i % 2 == 0 else "#909090"
+        if i == 1:
+            color = "red"
+        v.add(push(brain, screen(color)))
+    latest = push(brain, screen("white"))
+    _, images = brain.visual_context(latest)
+    seqs = [f.seq for f in images]
+    assert initial.seq + 2 in seqs and seqs == sorted(seqs)
+    assert images[-1] is latest and len(images) <= vision.MAX_HISTORY_IMAGES + 1
+    # The same view can continue to arrive with new sequence numbers.
+    # These frames should never leave per-sequence cache entries behind.
+    for _ in range(5):
+        brain.visual_context(push(brain, screen("white")))
+    retained = {f.seq for f in v.frames}
+    assert len(retained) <= vision.MAX_FRAMES
+    assert v._colors.keys() <= retained
+    assert all(a in retained and b in retained for a, b in v._distances)
+    v.clear()
+    assert not v._colors and not v._distances
+
+
 def test_repeated_blink_reuses_classification_but_new_window_still_matters(monkeypatch):
     brain, _, _, _ = make([])
     v = brain._vision
@@ -201,6 +230,7 @@ def test_history_cannot_cross_a_privacy_hold_or_disclose_masked_generation():
     brain.frames_held = lambda: ("mask pending", 0)
     assert brain.visual_context(new) == ("", [])
     assert not brain._vision.frames
+    assert not brain._vision._colors and not brain._vision._distances
 
 
 def test_capture_noise_and_undecodable_past_frames_stay_off_the_wire():

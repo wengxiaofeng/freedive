@@ -149,6 +149,7 @@ public final class ClientSession {
     private var activeTaskID: String? {
         didSet {
             if oldValue != activeTaskID {
+                visualWatch?.fail("watch_cancelled")
                 shortcutHints = MenuShortcut.Cache()
                 pointerAnchor = nil
                 cancelTab()
@@ -160,8 +161,13 @@ public final class ClientSession {
     private var fastCapture: Bool { live == nil && (watching || (codexPlanner && planning)) && !stopped }
 
     private func refreshCaptureRate() {
-        capturer?.setCodexPlanning(fastCapture)
+        capturer?.setCodexPlanning(fastCapture || visualWatch != nil)
     }
+    private var visualWatch: VisualWatch? {
+        didSet { refreshCaptureRate() }
+    }
+    private var watchTarget: VisualWatch.Target?
+    private var frameWindows: [UInt32: UInt32] = [:]
     private var takeoverPending = false
     var acceptsTakeover: Bool {
         config.interruptsOnInput && !takeoverPending && !stopped &&
@@ -172,6 +178,7 @@ public final class ClientSession {
             if oldValue !== capturer {
                 shortcutHints = MenuShortcut.Cache()
                 oldValue?.inputGate.stop()
+                visualWatch?.fail("watch_cancelled")
             }
         }
     }
@@ -329,6 +336,7 @@ public final class ClientSession {
             if config.captureEnabled && !config.blankFrames { c.append("ax.shortcuts") }
         }
         if supportsTabs { c += ["ax.tab", "ax.tab.open", "browser.navigate"] }
+        if supportsVisualWatch { c.append("watch.color") }
         if config.reviewFollowups { c.append("watch.review") }
         if overlay != nil {
             c.append("draw")
@@ -1350,6 +1358,13 @@ public final class ClientSession {
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
         send(EventType.mediaFrameMeta, f.meta)
         recordFrame(f)
+        if let watch = visualWatch {
+            switch watchTarget?.check(f, bound: capturer?.bound) {
+            case .sample: watch.sample(f.jpeg)
+            case .skip: break
+            case .cancel, nil: watch.fail("watch_target_changed")
+            }
+        }
         observeLocalText(f)
         events.frame(f)
         refreshElements(seq: f.seq, mapping: f.mapping)
@@ -1360,7 +1375,11 @@ public final class ClientSession {
             history.record(seq: f.seq, ts: min(f.ts, f.captured ?? f.ts), changedRect: f.changedRect, mapping: f.mapping, changes: f.changes)
         }
         frames[f.seq] = f.mapping
-        if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
+        frameWindows[f.seq] = f.soleWindow
+        if frames.count > 64, let oldest = frames.keys.min() {
+            frames[oldest] = nil
+            frameWindows[oldest] = nil
+        }
         latest = f.mapping
     }
 
@@ -1506,6 +1525,7 @@ public final class ClientSession {
     func heldFrames(_ why: SecureFieldMask.Hold?, since: Double) {
         framesHeld = why.map { ($0, since) }
         if let why {
+            visualWatch?.fail("watch_cancelled")
             shortcutHints = MenuShortcut.Cache()
             cancelTab()
             events.log("frames held for \(Int(clock.now() - since)) s: \(why.rawValue)")
@@ -1601,6 +1621,10 @@ public final class ClientSession {
                 }
                 overlay?.model.setLabel(Self.shownLabel(l.label, microphoneOpen: microphoneCapturing), detail: l.detail)
                 events.label(l)
+            }
+        case EventType.watchCancel:
+            if let cancel = try? env.payload(WatchCancel.self), inFlight?.cmd_id == cancel.cmd_id {
+                visualWatch?.fail("watch_cancelled")
             }
         case EventType.commands:
             localTextWatch.cancel()
@@ -1911,6 +1935,57 @@ public final class ClientSession {
 
     // MARK: - Commands
 
+    /// A condition is not a general-purpose automation hook. Restrict it to
+    /// the shared app of a local background session, never a desktop capture.
+    private var supportsVisualWatch: Bool {
+        config.mode == .background && config.isPrivate && config.captureEnabled &&
+            !config.blankFrames && config.capture.hidePasswordManagers &&
+            BrainLaunch.localEndpoint(config.brainURL.absoluteString) != nil
+    }
+
+    private func startVisualWatch(_ cmd: WireCommand, backend: Executor, ticket: UUID, stale: Bool) {
+        guard let spec = VisualTrigger(line: cmd.line), supportsVisualWatch, brainVerified,
+              !stale, !closed, !stopped, !takeoverPending, !sharingStoppedByUser, !screensAsleep,
+              activeTaskID != nil, planning, live == nil, framesHeld == nil, !insertPending,
+              let capture = capturer, !capture.stopped, let process = capture.bound,
+              backend.mode == .background, backend.held.isEmpty, queue.isEmpty,
+              cmd.element == nil, cmd.image == nil, cmd.target == nil, cmd.ax_only == nil,
+              cmd.shortcut_title == nil, cmd.tab_query_id == nil, cmd.browser == nil,
+              let seq = cmd.frame_seq, let mapping = frames[seq], latest == mapping,
+              let window = frameWindows[seq], frameWindows[lastFrameSeq] == window,
+              let speech = talk.inputEpoch else {
+            finish(cmd, ExecOutcome(ok: false, error: "watch_unavailable", via: "none"))
+            return
+        }
+        pointerAnchor = nil
+        cancelTab()
+        let allowed = inputGuard(ticket: ticket, speech: speech, seq: seq)
+        guard allowed() else { return staleInput(cmd) }
+        watchTarget = VisualWatch.Target(process: process, window: window, mapping: mapping)
+        // This binding is created and used exclusively on the serial input queue.
+        var player: MediaPlayback?
+        visualWatch = VisualWatch(spec, queue: work, allowed: allowed, prepare: {
+            guard allowed(), ProcessIdentity.of(process.pid) == process else { return false }
+            player = MediaPlayback(pid: process.pid)
+            return player?.state() != nil
+        }, control: { playing, valid in
+            backend.guardedInput(allowed: valid) {
+                guard valid(), ProcessIdentity.of(process.pid) == process else {
+                    return ExecOutcome(ok: false, error: "watch_target_changed", via: "none")
+                }
+                let ok = player?.setPlaying(playing, allowed: valid) == true
+                return ExecOutcome(ok: ok, via: "media")
+            }.ok
+        }, completion: { [weak self] result in
+            guard let self, self.generation == ticket else { return }
+            self.visualWatch = nil
+            self.watchTarget = nil
+            if result.ok { self.capturer?.requestPostOpenFrame(after: self.clock.now()) }
+            self.finish(cmd, result)
+        })
+        capture.requestPostOpenFrame(after: clock.now())
+    }
+
     /// A correction or loss of capture requires a new observation.
     private func staleInput(_ cmd: WireCommand) {
         finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
@@ -1937,6 +2012,10 @@ public final class ClientSession {
             return
         }
         let ticket = generation
+        if cmd.line.hasPrefix("watch_until ") {
+            startVisualWatch(cmd, backend: backend, ticket: ticket, stale: staleForSpeech)
+            return
+        }
         let mapping = cmd.frame_seq == nil ? latest : cmd.frame_seq.flatMap { frames[$0] }
         let parsed = CommandParser.parse(cmd.line, width: mapping?.shotW, height: mapping?.shotH)
         guard let p = parsed, let command = p.command else {
@@ -2143,6 +2222,9 @@ public final class ClientSession {
     func halt(nack scope: NackScope?) {
         // Invalidate before any UI callbacks or audio flush can block.
         generation = UUID()
+        visualWatch?.cancel()
+        visualWatch = nil
+        watchTarget = nil
         shortcutHints = MenuShortcut.Cache()
         cancelTab()
         pointerAnchor = nil

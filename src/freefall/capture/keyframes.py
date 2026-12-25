@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+from typing import Callable
 
 from PIL import Image, ImageChops
 
@@ -22,13 +23,20 @@ def layout_changed(before: Frame, after: Frame) -> bool:
     return mapping_changed(before, after) or before.meta.get("windows") != after.meta.get("windows")
 
 
-def _preview(frame: Frame) -> Image.Image:
+def change_thumbnail(frame: Frame) -> Image.Image:
     with Image.open(BytesIO(frame.jpeg), formats=["JPEG"]) as image:
         image.draft("RGB", THUMB)
         return thumbnail(image, color=True)
 
 
-def significant_change(before: Frame, after: Frame, min_area: float, *, on_invalid: bool = False) -> bool:
+def significant_change(
+    before: Frame,
+    after: Frame,
+    min_area: float,
+    *,
+    on_invalid: bool = False,
+    preview: Callable[[Frame], Image.Image] = change_thumbnail,
+) -> bool:
     """Compare with the frame the model saw, not just the preceding sample.
 
     Counting the actual changed pixels rejects two distant blinking carets
@@ -40,7 +48,7 @@ def significant_change(before: Frame, after: Frame, min_area: float, *, on_inval
     if before.jpeg == after.jpeg:
         return False
     try:
-        diff = ImageChops.difference(_preview(before), _preview(after))
+        diff = ImageChops.difference(preview(before), preview(after))
     except (OSError, ValueError, Image.DecompressionBombError):
         return on_invalid  # never forward undecodable updates, or rely on them for verification
     # A status indicator can change from red to green at the same luminance.
