@@ -57,7 +57,7 @@ type "text"               (types into the focused field; \\n for newline)
 press KEY[+KEY]           (e.g. press {modifier}+l, press return, press {modifier}+shift+t)
 hold KEY | release KEY    (modifiers only, release what you hold)
 hold mouse [left|right|middle] | release mouse   (press or release a button at the pointer; move while held drags)
-wait MS                   (max 10000)
+wait MS                   (max 10000, end the batch here and check the new screen)
 inspect X Y W H           (zoom into a region; you get it next turn)
 say "short reply"         (spoken/printed to the user, keep it brief)
 note "text"               (remember something for later turns)
@@ -69,6 +69,7 @@ How to work:
 - Emit only the next few commands you are confident about (normally at most 6), then stop. You will get a fresh screenshot showing the result.
 - Exception for an explicit, fixed sequence of plain arrow keys on one target: if no decision depends on intermediate results, send all requested repetitions together (up to 24 lines total, one press per line). Count the keys before replying. Never batch past a dialog, focus change or a conditional step.
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
+- For a continuously changing view, use visible controls to pause, seek or step and verify the result. Do not rely on response timing.
 {shortcuts}
 - Click the center of targets. Never guess coordinates outside the screenshot.
 - Edit existing content in place. When changing its format or layout, preserve the original data and check that it is still present before claiming success.
@@ -147,8 +148,10 @@ OPEN_COMMAND_LINE = (
 BACKGROUND_HINT = (
     "Mode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. "
     "Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, "
-    'Mission Control) do nothing: open an app with open "Name", and click inside a window before typing or '
-    "pressing keys there. An app you open stays behind the window in front in this mode (it never comes to "
+    'Mission Control) do nothing. Open an app with open "Name". Before sending keys, confirm the target window '
+    "and control. If the intended field already has focus there, preserve its selection and avoid another click. "
+    "Otherwise target the exact control first. If unsure, do not type. "
+    "An app you open stays behind the window in front in this mode (it never comes to "
     "the front), and keys go to it all the same: never open it again to bring it forward."
 )
 

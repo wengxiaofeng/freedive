@@ -73,6 +73,8 @@ def test_only_a_final_wait_can_span_motion_on_the_same_view(monkeypatch, change)
     result, t = run_memory(turn, consume)
     assert result.summary == "current" and result.turns == 2
     assert not backend.posted and not requests(t, "turn/steer")
+    feedback = requests(t, "turn/start")[-1]["input"][-1]["text"]
+    assert ("1 queued command(s) after wait did not run" in feedback) == (change == "queued")
     if change in {"motion", "after_wait"}:
         assert [x["threadId"] for x in requests(t, "turn/start")] == ["T", "T"]
         assert not requests(t, "turn/interrupt")

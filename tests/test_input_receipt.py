@@ -13,7 +13,8 @@ from freefall.providers.fake import FakeProvider
 
 
 @pytest.mark.parametrize("case", ["sent", "sending", "queued", "app", "privacy", "wait", "no_proof"])
-def test_only_the_last_transmitted_mutation_may_finish_on_a_window_change(monkeypatch, case):
+@pytest.mark.parametrize("prior", [0, 1])
+def test_only_the_last_transmitted_mutation_may_finish_on_a_window_change(monkeypatch, case, prior):
     monkeypatch.setattr(updates, "SETTLE_S", 0)
     b, _, backend, _ = make([])
     planner = Mock()
@@ -22,17 +23,18 @@ def test_only_the_last_transmitted_mutation_may_finish_on_a_window_change(monkey
     b._plan_app = "target"
     b.front_bundle = AsyncMock(return_value="other" if case == "app" else "target")
     b._planner_checks_goal = lambda: case != "no_proof"
-    b._turn_commands = 3 if case == "queued" else 2
-    b._turn_mutated = True
+    b._turn_commands = prior + (2 if case == "queued" else 1)
+    b._turn_mutated = bool(prior)
     b.executor.waiting_for_input_ack = case != "sending"
-    w.dispatched = 1
-    w.waiting = 2 if case == "wait" else 0
+    w.dispatched = prior
+    w.waiting = prior + 1 if case == "wait" else 0
     base = push(b, screen(windows=1))
     push(b, screen(windows=2, hold_generation=int(case == "privacy")))
     asyncio.run(asyncio.wait_for(w.watch(base), 2))
     assert not backend.posted
     assert w.replan == b.interrupted.is_set() == (case != "sent")
     assert planner.close_batch.called == w.batch_closed == (case == "sent")
+    assert b._turn_mutated == bool(prior)
 
 
 @pytest.mark.parametrize("ok", [True, False])

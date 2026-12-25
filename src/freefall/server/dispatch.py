@@ -799,6 +799,12 @@ class SessionBrain(Brain):
                 if not await self._fresh_after_input(frame, uncertain=True):
                     self.killswitch.trigger("no fresh frame for the unconfirmed click")
             elif error == "stale_target":
+                if cmd.verb in {"click", "double", "el_press", "el_focus"}:
+                    self.feedback.append(
+                        "Check the new screen for the intended control and any change in focus or selection. "
+                        "Do not repeat the old coordinates. If the intended field is already focused in the "
+                        "target window, keep its selection. If you cannot confirm the target, do not type."
+                    )
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
             elif (why := covered(error, cmd, s)) and self._recoveries < MAX_RECOVERIES:

@@ -252,6 +252,14 @@ class TaskUpdates:
             app = await b.front_bundle()
             if b._stopping() or b._frames_held_now() or (b.frame_ready and not b.frame_ready(f)):
                 continue
+            if self.waiting and self.waiting < b._turn_commands:
+                # The dispatcher is sequential. Only the tail is known not to have run.
+                b.feedback.append(
+                    f"The view changed during or just after wait. The {b._turn_commands - self.waiting} "
+                    "queued command(s) after wait did not run. Check the latest screen before acting."
+                )
+                self.invalidate()
+                return
             if app != b._plan_app or (layout and self.waiting):
                 self.invalidate()
                 return
@@ -263,9 +271,11 @@ class TaskUpdates:
             # dispatcher check the receipt. Never credit an unconfirmed action
             # or keep the batch when a command is still gated or queued.
             final_sent = self.dispatched + 1 == b._turn_commands and getattr(b.executor, "waiting_for_input_ack", False)
+            # The first mutation can also be the last one. A pending receipt
+            # only closes the stream. Dispatch still owns success and failure.
             settled = (
-                b._turn_mutated and (self.dispatched == b._turn_commands or final_sent) and b._planner_checks_goal()
-            )
+                final_sent or (b._turn_mutated and self.dispatched == b._turn_commands)
+            ) and b._planner_checks_goal()
             if last_wait or settled:
                 self.batch_closed = True
                 self.planner.close_batch()

@@ -433,7 +433,9 @@ def test_stale_element_result_replans_on_a_newer_frame(monkeypatch):
             await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
             await until(ws, "task.updated", state="done")
             # The replanned turn saw the stale_target feedback.
-            assert "stale_target" in planner.calls[1]["messages"][1].content
+            feedback = planner.calls[1]["messages"][1].content
+            assert "stale_target" in feedback
+            assert "Do not repeat the old coordinates" in feedback and "do not type" in feedback
 
     asyncio.run(run())
 
